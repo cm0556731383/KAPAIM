@@ -37,6 +37,7 @@ class ProgramsCatalogTest extends TestCase
         Livewire::actingAs($this->owner)->test('programs-catalog')
             ->call('editItem', 'program', $program->id)
             ->set('editName', 'חדש')->set('editPrice', '150')->set('editFlag', true)
+            ->set('editProgramType', 'סדנה')->set('editDuration', ' 6 מפגשים ')->set('editHavara', 'אשכנזית')
             ->call('saveItem')->assertHasNoErrors()
             ->call('editItem', 'bundle', $bundle->id)
             ->set('editName', 'מארז חדש')->set('editDescription', 'תיאור')
@@ -45,6 +46,7 @@ class ProgramsCatalogTest extends TestCase
         $this->assertSame('חדש', $program->fresh()->name);
         $this->assertEquals(150, (float) $program->fresh()->price);
         $this->assertTrue($program->fresh()->is_premium);
+        $this->assertSame(['סדנה', '6 מפגשים', 'אשכנזית'], [$program->fresh()->program_type, $program->fresh()->duration, $program->fresh()->havara]);
         $this->assertSame('מארז חדש', $bundle->fresh()->name);
         $this->assertSame('תיאור', $bundle->fresh()->description);
     }
@@ -147,6 +149,25 @@ class ProgramsCatalogTest extends TestCase
         $this->assertFalse($bundle->fresh()->programs->contains($program->id));
         $this->assertDatabaseHas('bundles', ['id' => $bundle->id]);
         $this->assertDatabaseHas('programs', ['id' => $program->id]);
+    }
+
+    /** 2026-11-29: סוג תכנית, אורך, הברה — optional free text, shown in the programs table. */
+    public function test_a_new_program_has_optional_type_duration_and_havara(): void
+    {
+        Livewire::actingAs($this->owner)->test('programs-catalog')
+            ->set('programName', 'עם פרטים')->set('programPrice', '100')
+            ->set('programType', 'הרצאה')->set('programDuration', 'שעה')->set('programHavara', 'ספרדית')
+            ->call('addProgram')->assertHasNoErrors()
+            ->set('programName', 'בלי פרטים')->set('programPrice', '100')
+            ->call('addProgram')->assertHasNoErrors()
+            ->assertSet('programType', '');
+
+        $this->assertDatabaseHas('programs', ['name' => 'עם פרטים', 'program_type' => 'הרצאה', 'duration' => 'שעה', 'havara' => 'ספרדית']);
+        $this->assertDatabaseHas('programs', ['name' => 'בלי פרטים', 'program_type' => null, 'duration' => null, 'havara' => null]);
+
+        $this->actingAs($this->owner)->get('/programs-catalog')->assertOk()
+            ->assertSeeInOrder(['<th>סוג תכנית</th>', '<th>אורך</th>', '<th>הברה</th>'], false)
+            ->assertSeeInOrder(['עם פרטים', 'הרצאה', 'שעה', 'ספרדית']);
     }
 
     public function test_catalog_actions_are_written_to_the_activity_log(): void

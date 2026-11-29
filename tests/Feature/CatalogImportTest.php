@@ -113,7 +113,7 @@ class CatalogImportTest extends TestCase
         $this->screen()
             ->set('catalogFile', $this->filledFile([
                 'programs' => [
-                    ['name' => 'מוגנות', 'description' => 'תוכנית שנתית', 'price' => 1200, 'price_3_4' => '₪1,500', 'flag' => 'כן', 'contract' => 'חוזה פרימיום'],
+                    ['name' => 'מוגנות', 'description' => 'תוכנית שנתית', 'program_type' => 'סדנה', 'duration' => '45 דקות', 'havara' => 'ספרדית', 'price' => 1200, 'price_3_4' => '₪1,500', 'flag' => 'כן', 'contract' => 'חוזה פרימיום'],
                     ['name' => 'זהירות בדרכים', 'price' => 800.5, 'is_active' => 'לא'],
                 ],
                 'bundles' => [
@@ -133,6 +133,7 @@ class CatalogImportTest extends TestCase
 
         $program = Program::where('name', 'מוגנות')->sole();
         $this->assertSame('תוכנית שנתית', $program->description);
+        $this->assertSame(['סדנה', '45 דקות', 'ספרדית'], [$program->program_type, $program->duration, $program->havara]);
         $this->assertSame('1200.00', $program->price);
         $this->assertSame('1500.00', $program->price_3_4);
         $this->assertNull($program->price_5_6);
@@ -143,6 +144,8 @@ class CatalogImportTest extends TestCase
         $road = Program::where('name', 'זהירות בדרכים')->sole();
         $this->assertSame('800.50', $road->price);
         $this->assertFalse($road->is_active);
+        $this->assertNull($road->program_type);
+        $this->assertNull($road->havara);
         $this->assertSame($this->standard->id, $road->contract_template_id);
 
         $basic = Bundle::where('name', 'מארז בסיס')->sole();

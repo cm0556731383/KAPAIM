@@ -10,10 +10,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 /**
+ * program_type / duration / havara (סוג תכנית, אורך, הברה — 2026-11-29):
+ * optional free text shown in the catalog.
+ *
  * is_subscription_type moved to Bundle 2026-09-09 — see Bundle's own
  * docblock and Deal::openSubscriptionIfApplicable().
  */
-#[Fillable(['name', 'description', 'price', 'price_3_4', 'price_5_6', 'is_premium', 'is_active', 'contract_template_id'])]
+#[Fillable(['name', 'description', 'program_type', 'duration', 'havara', 'price', 'price_3_4', 'price_5_6', 'is_premium', 'is_active', 'contract_template_id'])]
 class Program extends Model
 {
     use HasClassTierPrices;

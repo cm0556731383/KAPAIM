@@ -68,6 +68,9 @@ class CatalogImport
     {
         if ($sheet === 'programs') {
             return self::COMMON + [
+                'program_type' => ['סוג תכנית', false, ''],
+                'duration' => ['אורך', false, ''],
+                'havara' => ['הברה', false, ''],
                 'flag' => ['פרימיום', false, 'כן / לא. ריק = לא.'],
             ] + self::TAIL;
         }
@@ -350,6 +353,9 @@ class CatalogImport
                 'price' => ['required', 'numeric', 'gt:0', Money::maxRule()],
                 'price_3_4' => ['nullable', 'numeric', 'gt:0', Money::maxRule()],
                 'price_5_6' => ['nullable', 'numeric', 'gt:0', Money::maxRule()],
+                'program_type' => ['nullable', 'string', 'max:255'],
+                'duration' => ['nullable', 'string', 'max:255'],
+                'havara' => ['nullable', 'string', 'max:255'],
             ], $messages);
 
             foreach ($validator->errors()->messages() as $key => $list) {
@@ -500,7 +506,12 @@ class CatalogImport
         ];
 
         if ($sheet === 'programs') {
-            return $data + ['is_premium' => self::flag($v['flag']) === true];
+            return $data + [
+                'program_type' => $v['program_type'] === '' ? null : $v['program_type'],
+                'duration' => $v['duration'] === '' ? null : $v['duration'],
+                'havara' => $v['havara'] === '' ? null : $v['havara'],
+                'is_premium' => self::flag($v['flag']) === true,
+            ];
         }
 
         $isSubscription = $sheet === 'subscriptions';

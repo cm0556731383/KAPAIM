@@ -18,6 +18,9 @@ class extends Component
     // ===== תוכניות (PROGRAM) =====
     public string $programName = '';
     public string $programDescription = '';
+    public string $programType = '';
+    public string $programDuration = '';
+    public string $programHavara = '';
     public string $programPrice = '';
     public string $programPrice34 = '';
     public string $programPrice56 = '';
@@ -41,6 +44,9 @@ class extends Component
     public ?string $editingItem = null;
     public string $editName = '';
     public string $editDescription = '';
+    public string $editProgramType = '';
+    public string $editDuration = '';
+    public string $editHavara = '';
     public string $editPrice = '';
     public string $editPrice34 = '';
     public string $editPrice56 = '';
@@ -95,6 +101,9 @@ class extends Component
         $data = $this->validate([
             'programName' => ['required', 'string', 'max:255', 'unique:programs,name'],
             'programDescription' => ['nullable', 'string'],
+            'programType' => ['nullable', 'string', 'max:255'],
+            'programDuration' => ['nullable', 'string', 'max:255'],
+            'programHavara' => ['nullable', 'string', 'max:255'],
             'programPrice' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'programPrice34' => ['nullable', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'programPrice56' => ['nullable', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
@@ -102,6 +111,9 @@ class extends Component
             'programContractTemplateId' => $this->contractTemplateRule(),
         ], [], [
             'programName' => 'שם התוכנית',
+            'programType' => 'סוג תכנית',
+            'programDuration' => 'אורך',
+            'programHavara' => 'הברה',
             'programPrice' => 'מחיר 1–2 כיתות',
             'programPrice34' => 'מחיר 3–4 כיתות',
             'programPrice56' => 'מחיר 5–6 כיתות',
@@ -110,6 +122,9 @@ class extends Component
         $program = Program::create([
             'name' => $data['programName'],
             'description' => $data['programDescription'] ?: null,
+            'program_type' => trim($data['programType']) ?: null,
+            'duration' => trim($data['programDuration']) ?: null,
+            'havara' => trim($data['programHavara']) ?: null,
             'price' => $data['programPrice'],
             'price_3_4' => $data['programPrice34'] ?: null,
             'price_5_6' => $data['programPrice56'] ?: null,
@@ -120,7 +135,7 @@ class extends Component
 
         $activityLogger->log('program.created', "נוצרה תוכנית חדשה: {$program->name}");
 
-        $this->reset(['programName', 'programDescription', 'programPrice', 'programPrice34', 'programPrice56', 'programIsPremium']);
+        $this->reset(['programName', 'programDescription', 'programType', 'programDuration', 'programHavara', 'programPrice', 'programPrice34', 'programPrice56', 'programIsPremium']);
         $this->resetContractDefaults();
         unset($this->programs);
 
@@ -158,6 +173,9 @@ class extends Component
         $this->editingItem = "{$type}:{$id}";
         $this->editName = $item->name;
         $this->editDescription = (string) $item->description;
+        $this->editProgramType = (string) ($type === 'program' ? $item->program_type : '');
+        $this->editDuration = (string) ($type === 'program' ? $item->duration : '');
+        $this->editHavara = (string) ($type === 'program' ? $item->havara : '');
         $this->editPrice = (string) (float) $item->price;
         $this->editPrice34 = $item->price_3_4 !== null ? (string) (float) $item->price_3_4 : '';
         $this->editPrice56 = $item->price_5_6 !== null ? (string) (float) $item->price_5_6 : '';
@@ -180,7 +198,7 @@ class extends Component
 
     public function cancelItemEdit(): void
     {
-        $this->reset(['editingItem', 'editName', 'editDescription', 'editPrice', 'editPrice34', 'editPrice56', 'editFlag', 'editSchoolYear', 'editContractTemplateId']);
+        $this->reset(['editingItem', 'editName', 'editDescription', 'editProgramType', 'editDuration', 'editHavara', 'editPrice', 'editPrice34', 'editPrice56', 'editFlag', 'editSchoolYear', 'editContractTemplateId']);
     }
 
     public function saveItem(ActivityLogger $activityLogger): void
@@ -197,13 +215,16 @@ class extends Component
         $data = $this->validate([
             'editName' => ['required', 'string', 'max:255', "unique:{$table},name,".(int) $id],
             'editDescription' => ['nullable', 'string'],
+            'editProgramType' => ['nullable', 'string', 'max:255'],
+            'editDuration' => ['nullable', 'string', 'max:255'],
+            'editHavara' => ['nullable', 'string', 'max:255'],
             'editPrice' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'editPrice34' => ['nullable', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'editPrice56' => ['nullable', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'editFlag' => ['boolean'],
             'editSchoolYear' => $type === 'bundle' ? $this->schoolYearRule('editFlag') : ['nullable'],
             'editContractTemplateId' => $this->contractTemplateRule(),
-        ], ['editSchoolYear.required_if_accepted' => 'למנוי יש לבחור את שנת הלימודים שלו.'], ['editName' => 'שם', 'editSchoolYear' => 'שנת לימודים', 'editPrice' => 'מחיר 1–2 כיתות', 'editPrice34' => 'מחיר 3–4 כיתות', 'editPrice56' => 'מחיר 5–6 כיתות', 'editContractTemplateId' => 'חוזה ברירת מחדל']);
+        ], ['editSchoolYear.required_if_accepted' => 'למנוי יש לבחור את שנת הלימודים שלו.'], ['editName' => 'שם', 'editProgramType' => 'סוג תכנית', 'editDuration' => 'אורך', 'editHavara' => 'הברה', 'editSchoolYear' => 'שנת לימודים', 'editPrice' => 'מחיר 1–2 כיתות', 'editPrice34' => 'מחיר 3–4 כיתות', 'editPrice56' => 'מחיר 5–6 כיתות', 'editContractTemplateId' => 'חוזה ברירת מחדל']);
 
         if ($type === 'program') {
             $item = Program::findOrFail((int) $id);
@@ -211,6 +232,9 @@ class extends Component
             $item->update([
                 'name' => $data['editName'],
                 'description' => $data['editDescription'] ?: null,
+                'program_type' => trim($data['editProgramType']) ?: null,
+                'duration' => trim($data['editDuration']) ?: null,
+                'havara' => trim($data['editHavara']) ?: null,
                 'price' => $data['editPrice'],
                 'price_3_4' => $data['editPrice34'] ?: null,
                 'price_5_6' => $data['editPrice56'] ?: null,
@@ -481,6 +505,11 @@ class extends Component
                         <textarea id="programDescription" wire:model="programDescription" rows="2" placeholder="תיאור קצר של התוכנית..."></textarea>
                     </div>
                     <div class="full tier-prices">
+                        <div><label for="programType">סוג תכנית</label><input type="text" id="programType" wire:model="programType"> @error('programType') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                        <div><label for="programDuration">אורך</label><input type="text" id="programDuration" wire:model="programDuration"> @error('programDuration') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                        <div><label for="programHavara">הברה</label><input type="text" id="programHavara" wire:model="programHavara"> @error('programHavara') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                    </div>
+                    <div class="full tier-prices">
                         <div><label for="programPrice">מחיר 1–2 כיתות</label><input type="text" id="programPrice" wire:model="programPrice" class="ltr-num" dir="ltr" placeholder="₪ 0"> @error('programPrice') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                         <div><label for="programPrice34">מחיר 3–4 כיתות</label><input type="text" id="programPrice34" wire:model="programPrice34" class="ltr-num" dir="ltr" placeholder="כמו 1–2"> @error('programPrice34') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                         <div><label for="programPrice56">מחיר 5–6 כיתות</label><input type="text" id="programPrice56" wire:model="programPrice56" class="ltr-num" dir="ltr" placeholder="כמו 1–2"> @error('programPrice56') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
@@ -496,7 +525,6 @@ class extends Component
                                     <option value="{{ $template->id }}">{{ $template->name }}</option>
                                 @endforeach
                             </select>
-                            <div class="text-text-secondary" style="font-size: var(--fs-caption); margin-top: 4px;">החוזה שנשלח יחד עם טופס ההזמנה בעסקה על פריט זה.</div>
                             @error('programContractTemplateId') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                     </div>
                     <div class="full"><button type="submit" class="btn btn-primary">יצירת תוכנית</button></div>
@@ -506,17 +534,21 @@ class extends Component
         <div class="card" style="padding:0; overflow:hidden; margin-bottom: var(--sp-md)">
             <div class="table-scroll">
             <table class="catalog-table">
-                <thead><tr><th>שם</th><th>מחיר</th><th>פרימיום</th><th>חוזה</th><th>סטטוס</th><th></th></tr></thead>
+                <thead><tr><th>שם</th><th>סוג תכנית</th><th>אורך</th><th>הברה</th><th>מחיר</th><th>פרימיום</th><th>חוזה</th><th>סטטוס</th><th></th></tr></thead>
                 <tbody>
                     @foreach ($this->programs as $program)
                         @if ($editingItem === "program:{$program->id}")
                         <tr>
-                            <td colspan="6" class="edit-cell">
+                            <td colspan="9" class="edit-cell">
                                 <form wire:submit="saveItem" class="form-grid catalog-edit">
                                     <div><label>שם</label><input type="text" wire:model="editName"> @error('editName') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                                     <div><label>מחיר 1–2 כיתות</label><input type="text" wire:model="editPrice" class="ltr-num" dir="ltr"> @error('editPrice') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                                     <div><label>מחיר 3–4 כיתות</label><input type="text" wire:model="editPrice34" class="ltr-num" dir="ltr" placeholder="כמו 1–2"> @error('editPrice34') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                                     <div><label>מחיר 5–6 כיתות</label><input type="text" wire:model="editPrice56" class="ltr-num" dir="ltr" placeholder="כמו 1–2"> @error('editPrice56') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                                    <div><label for="editProgramType">סוג תכנית</label><input type="text" id="editProgramType" wire:model="editProgramType"> @error('editProgramType') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                                    <div><label for="editDuration">אורך</label><input type="text" id="editDuration" wire:model="editDuration"> @error('editDuration') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                                    <div><label for="editHavara">הברה</label><input type="text" id="editHavara" wire:model="editHavara"> @error('editHavara') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                                    <div></div>
                                     <div class="full"><label>תיאור</label><textarea wire:model="editDescription" rows="1"></textarea></div>
                                     <div class="half"><label for="editContractTemplateId">חוזה ברירת מחדל</label>
                                         <select id="editContractTemplateId" wire:model="editContractTemplateId">
@@ -538,6 +570,9 @@ class extends Component
                         @endif
                         <tr>
                             <td>{{ $program->name }}</td>
+                            <td>{{ $program->program_type ?: '—' }}</td>
+                            <td>{{ $program->duration ?: '—' }}</td>
+                            <td>{{ $program->havara ?: '—' }}</td>
                             <td class="ltr-num" title="{{ collect(\App\Models\Program::CLASS_TIERS)->map(fn ($l, $t) => $l.': ₪'.number_format($program->priceForClassTier($t), 0))->implode(' · ') }}">₪{{ number_format((float) $program->price, 0) }}</td>
                             <td>@if ($program->is_premium)<span class="badge badge-primary">פרימיום</span>@else —@endif</td>
                             <td>{{ $program->contractTemplate?->is_active ? $program->contractTemplate->name : 'החוזה הסטנדרטי' }}</td>
