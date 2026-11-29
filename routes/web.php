@@ -395,23 +395,6 @@ Route::middleware('auth')->group(function () {
             'X-Content-Type-Options' => 'nosniff',
         ]);
     })->name('deals.files.show');
-    // A program's קובץ נלווה — PDF/image opens in the browser, anything else (or ?download=1) downloads.
-    Route::get('/programs/{program}/files/{file}', function (\App\Models\Program $program, \App\Models\ProgramFile $file) {
-        abort_unless(auth()->user()->can('catalog.view'), 403);
-        abort_unless($file->program_id === $program->id, 404);
-        abort_unless(\Illuminate\Support\Facades\Storage::disk('local')->exists($file->path), 404);
-
-        $disposition = \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
-            request()->boolean('download') || ! $file->opensInBrowser() ? 'attachment' : 'inline',
-            $file->original_name,
-            "program-{$program->id}-file-{$file->id}.".pathinfo($file->path, PATHINFO_EXTENSION),
-        );
-
-        return \Illuminate\Support\Facades\Storage::disk('local')->response($file->path, null, [
-            'Content-Disposition' => $disposition,
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
-    })->name('programs.files.show');
     Route::livewire('/cashflow-report', 'cashflow-report')->name('cashflow-report');
     // The income statement as a PDF, with the same filters as the page (years[], months[], sources[]) — detail=summary|full.
     Route::get('/cashflow-report/pdf', function (\Illuminate\Http\Request $request, \App\Services\RevenueReport $report) {

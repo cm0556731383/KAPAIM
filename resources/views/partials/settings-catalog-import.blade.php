@@ -77,7 +77,7 @@
                                             <td style="font-size:var(--fs-caption)">
                                                 @if (! $row['data']['is_active'])<span class="badge badge-neutral">לא פעיל</span>@endif
                                                 @if ($row['data']['is_premium'] ?? false)<span class="badge badge-neutral">פרימיום</span>@endif
-                                                @if (array_filter([$row['data']['program_type'] ?? null, $row['data']['duration'] ?? null, $row['data']['havara'] ?? null, $row['data']['suitable_grades'] ?? null]))<div>{{ collect(['סוג' => $row['data']['program_type'] ?? null, 'אורך' => $row['data']['duration'] ?? null, 'הברה' => $row['data']['havara'] ?? null, 'כיתות' => $row['data']['suitable_grades'] ?? null])->filter()->map(fn ($v, $k) => "{$k}: {$v}")->implode(' · ') }}</div>@endif
+                                                @if (array_filter([$row['data']['program_type'] ?? null, $row['data']['duration'] ?? null, $row['data']['havara'] ?? null, $row['data']['suitable_grades'] ?? null, $row['data']['accompanying_files'] ?? null]))<div>{{ collect(['סוג' => $row['data']['program_type'] ?? null, 'אורך' => $row['data']['duration'] ?? null, 'הברה' => $row['data']['havara'] ?? null, 'כיתות' => $row['data']['suitable_grades'] ?? null, 'קבצים נלווים' => $row['data']['accompanying_files'] ?? null])->filter()->map(fn ($v, $k) => "{$k}: {$v}")->implode(' · ') }}</div>@endif
                                                 @if ($row['data']['is_subscription_type'] ?? false)<span class="badge badge-neutral">מנוי {{ $row['data']['school_year'] ? \App\Services\HebrewCalendar::schoolYearLabel($row['data']['school_year']) : '' }}</span>@endif
                                                 @if ($row['data']['programs'] ?? [])<div>תוכניות: {{ implode(', ', $row['data']['programs']) }}</div>@endif
                                                 @if ($row['data']['included_bundles'] ?? [])<div>מארזים במנוי: {{ implode(', ', $row['data']['included_bundles']) }}</div>@endif
@@ -134,7 +134,7 @@
                                                                 <option value="{{ $year }}">{{ $label }}</option>
                                                             @endforeach
                                                         </select>
-                                                    @elseif (in_array($key, ['programs', 'included_bundles', 'description'], true))
+                                                    @elseif (in_array($key, ['programs', 'included_bundles', 'description', 'accompanying_files'], true))
                                                         <textarea class="import-fix-input" rows="2" wire:model="catalogFixes.{{ $row['sheet'] }}.{{ $row['row'] }}.{{ $key }}" @disabled(! $canImport)></textarea>
                                                     @else
                                                         <input type="text" class="import-fix-input" wire:model="catalogFixes.{{ $row['sheet'] }}.{{ $row['row'] }}.{{ $key }}"

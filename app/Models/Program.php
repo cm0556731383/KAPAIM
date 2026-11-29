@@ -10,14 +10,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 /**
- * program_type / duration / havara / suitable_grades (סוג תכנית, אורך,
- * הברה, מתאים לכיתות — 2026-11-29): optional free text shown in the
- * catalog; files() = קבצים נלווים.
+ * program_type / duration / havara / suitable_grades / accompanying_files
+ * (סוג תכנית, אורך, הברה, מתאים לכיתות, קבצים נלווים — 2026-11-29/30):
+ * optional free text shown in the catalog and filled by the catalog import.
  *
  * is_subscription_type moved to Bundle 2026-09-09 — see Bundle's own
  * docblock and Deal::openSubscriptionIfApplicable().
  */
-#[Fillable(['name', 'description', 'program_type', 'duration', 'havara', 'suitable_grades', 'price', 'price_3_4', 'price_5_6', 'is_premium', 'is_active', 'contract_template_id'])]
+#[Fillable(['name', 'description', 'program_type', 'duration', 'havara', 'suitable_grades', 'accompanying_files', 'price', 'price_3_4', 'price_5_6', 'is_premium', 'is_active', 'contract_template_id'])]
 class Program extends Model
 {
     use HasClassTierPrices;
@@ -38,12 +38,6 @@ class Program extends Model
             'is_premium' => 'boolean',
             'is_active' => 'boolean',
         ];
-    }
-
-    /** קבצים נלווים (2026-11-29). */
-    public function files(): \Illuminate\Database\Eloquent\Relations\HasMany
-    {
-        return $this->hasMany(ProgramFile::class)->orderBy('created_at')->orderBy('id');
     }
 
     public function bundles(): BelongsToMany

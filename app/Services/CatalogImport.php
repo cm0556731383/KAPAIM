@@ -72,6 +72,7 @@ class CatalogImport
                 'duration' => ['אורך', false, ''],
                 'havara' => ['הברה', false, ''],
                 'suitable_grades' => ['מתאים לכיתות', false, ''],
+                'accompanying_files' => ['קבצים נלווים', false, ''],
                 'flag' => ['פרימיום', false, 'כן / לא. ריק = לא.'],
             ] + self::TAIL;
         }
@@ -131,7 +132,7 @@ class CatalogImport
             foreach (self::columns($key) as $column => [$header, $required, $help]) {
                 $letter = Coordinate::stringFromColumnIndex(++$index);
                 $sheet->setCellValue("{$letter}1", $required ? "{$header} *" : $header);
-                $sheet->getColumnDimension($letter)->setWidth(in_array($column, ['description', 'programs', 'included_bundles'], true) ? 40 : max(14, mb_strlen($header) + 6));
+                $sheet->getColumnDimension($letter)->setWidth(in_array($column, ['description', 'programs', 'included_bundles', 'accompanying_files'], true) ? 40 : max(14, mb_strlen($header) + 6));
 
                 $style = $sheet->getStyle("{$letter}1");
                 $style->getFont()->setBold(true);
@@ -144,7 +145,7 @@ class CatalogImport
 
                 if (in_array($column, self::PRICE_KEYS, true)) {
                     $sheet->getStyle("{$letter}2:{$letter}{$lastRow}")->getNumberFormat()->setFormatCode('#,##0.00');
-                } elseif (in_array($column, ['description', 'programs', 'included_bundles'], true)) {
+                } elseif (in_array($column, ['description', 'programs', 'included_bundles', 'accompanying_files'], true)) {
                     $sheet->getStyle("{$letter}2:{$letter}{$lastRow}")->getAlignment()->setWrapText(true);
                     $sheet->getStyle("{$letter}2:{$letter}{$lastRow}")->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
                 }
@@ -358,6 +359,7 @@ class CatalogImport
                 'duration' => ['nullable', 'string', 'max:255'],
                 'havara' => ['nullable', 'string', 'max:255'],
                 'suitable_grades' => ['nullable', 'string', 'max:255'],
+                'accompanying_files' => ['nullable', 'string', 'max:5000'],
             ], $messages);
 
             foreach ($validator->errors()->messages() as $key => $list) {
@@ -513,6 +515,7 @@ class CatalogImport
                 'duration' => $v['duration'] === '' ? null : $v['duration'],
                 'havara' => $v['havara'] === '' ? null : $v['havara'],
                 'suitable_grades' => $v['suitable_grades'] === '' ? null : $v['suitable_grades'],
+                'accompanying_files' => $v['accompanying_files'] === '' ? null : $v['accompanying_files'],
                 'is_premium' => self::flag($v['flag']) === true,
             ];
         }
@@ -698,11 +701,11 @@ class CatalogImport
         $value = (string) $value;
 
         // Line breaks separate names in the list columns; elsewhere they're spaces.
-        if (! in_array($column, ['programs', 'included_bundles', 'description'], true)) {
+        if (! in_array($column, ['programs', 'included_bundles', 'description', 'accompanying_files'], true)) {
             $value = preg_replace('/\s*\R\s*/u', ' ', $value) ?? $value;
         }
 
-        $value = in_array($column, ['description', 'programs', 'included_bundles'], true)
+        $value = in_array($column, ['description', 'programs', 'included_bundles', 'accompanying_files'], true)
             ? trim(preg_replace('/[^\S\n]+/u', ' ', preg_replace('/\p{Cf}+/u', '', str_replace("\r", '', $value)) ?? $value) ?? $value)
             : CustomerImport::clean($value);
 
