@@ -170,6 +170,65 @@ class ProgramsCatalogTest extends TestCase
             ->assertSeeInOrder(['עם פרטים', 'הרצאה', 'שעה', 'ספרדית']);
     }
 
+    /** 2026-11-29: מתאים לכיתות (free text) and קבצים נלווים (uploaded per program). */
+    public function test_a_program_has_suitable_grades_and_accompanying_files(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $program = Program::create(['name' => 'עם קבצים', 'price' => 100, 'is_active' => true]);
+
+        $component = Livewire::actingAs($this->owner)->test('programs-catalog')
+            ->call('editItem', 'program', $program->id)
+            ->set('editGrades', 'א׳–ג׳')
+            ->call('saveItem')->assertHasNoErrors()
+            ->call('openProgramFiles', $program->id)
+            ->set('programUploads', [
+                \Illuminate\Http\UploadedFile::fake()->create('מערך שיעור.pdf', 200, 'application/pdf'),
+                \Illuminate\Http\UploadedFile::fake()->create('מצגת.pptx', 300, 'application/vnd.openxmlformats-officedocument.presentationml.presentation'),
+            ])
+            ->assertHasNoErrors()
+            ->assertSee('מערך שיעור.pdf')
+            ->assertSee('מצגת.pptx');
+
+        $this->assertSame('א׳–ג׳', $program->fresh()->suitable_grades);
+        $files = $program->files()->get();
+        $this->assertCount(2, $files);
+        \Illuminate\Support\Facades\Storage::disk('local')->assertExists($files[0]->path);
+
+        $this->actingAs($this->owner)->get(route('programs.files.show', [$program, $files[0]]))
+            ->assertOk();
+        $this->assertStringStartsWith('inline', $this->get(route('programs.files.show', [$program, $files[0]]))->headers->get('Content-Disposition'));
+        $this->assertStringStartsWith('attachment', $this->get(route('programs.files.show', [$program, $files[1]]))->headers->get('Content-Disposition'));
+        $other = Program::create(['name' => 'אחרת', 'price' => 1, 'is_active' => true]);
+        $this->get(route('programs.files.show', [$other, $files[0]]))->assertNotFound();
+
+        $component->set('programUploads', [\Illuminate\Http\UploadedFile::fake()->create('script.exe', 10)])
+            ->assertHasErrors('programUploads.0');
+
+        $component->call('deleteProgramFile', $files[0]->id);
+        $this->assertCount(1, $program->files()->get());
+        \Illuminate\Support\Facades\Storage::disk('local')->assertMissing($files[0]->path);
+
+        $this->get('/programs-catalog')->assertSee('א׳–ג׳')->assertSee('📎 1');
+    }
+
+    public function test_a_view_only_user_cannot_upload_or_delete_program_files(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $program = Program::create(['name' => 'ת', 'price' => 100, 'is_active' => true]);
+        $file = \App\Models\ProgramFile::attachTo($program, \Illuminate\Http\UploadedFile::fake()->create('a.pdf', 10, 'application/pdf'));
+        $role = Role::create(['name' => 'צפייה', 'is_active' => true]);
+        $role->permissions()->create(['resource' => 'catalog', 'action' => 'view', 'is_allowed' => true]);
+        $viewer = User::create(['name' => 'צופה', 'email' => 'v@kapaim.test', 'password' => 'password', 'role_id' => $role->id, 'is_active' => true]);
+
+        Livewire::actingAs($viewer)->test('programs-catalog')
+            ->call('openProgramFiles', $program->id)
+            ->set('programUploads', [\Illuminate\Http\UploadedFile::fake()->create('b.pdf', 10, 'application/pdf')])
+            ->call('deleteProgramFile', $file->id);
+
+        $this->assertSame(['a.pdf'], $program->files()->pluck('original_name')->all());
+        $this->actingAs($viewer)->get(route('programs.files.show', [$program, $file]))->assertOk();
+    }
+
     public function test_catalog_actions_are_written_to_the_activity_log(): void
     {
         Livewire::actingAs($this->owner)->test('programs-catalog')

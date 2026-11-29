@@ -71,6 +71,7 @@ class CatalogImport
                 'program_type' => ['סוג תכנית', false, ''],
                 'duration' => ['אורך', false, ''],
                 'havara' => ['הברה', false, ''],
+                'suitable_grades' => ['מתאים לכיתות', false, ''],
                 'flag' => ['פרימיום', false, 'כן / לא. ריק = לא.'],
             ] + self::TAIL;
         }
@@ -356,6 +357,7 @@ class CatalogImport
                 'program_type' => ['nullable', 'string', 'max:255'],
                 'duration' => ['nullable', 'string', 'max:255'],
                 'havara' => ['nullable', 'string', 'max:255'],
+                'suitable_grades' => ['nullable', 'string', 'max:255'],
             ], $messages);
 
             foreach ($validator->errors()->messages() as $key => $list) {
@@ -510,6 +512,7 @@ class CatalogImport
                 'program_type' => $v['program_type'] === '' ? null : $v['program_type'],
                 'duration' => $v['duration'] === '' ? null : $v['duration'],
                 'havara' => $v['havara'] === '' ? null : $v['havara'],
+                'suitable_grades' => $v['suitable_grades'] === '' ? null : $v['suitable_grades'],
                 'is_premium' => self::flag($v['flag']) === true,
             ];
         }

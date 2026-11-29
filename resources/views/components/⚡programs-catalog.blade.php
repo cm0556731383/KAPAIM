@@ -8,12 +8,14 @@ use App\Services\ActivityLogger;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
+use Livewire\WithFileUploads;
 
 new
 #[Layout('layouts.app', ['title' => 'קטלוג תוכניות, מארזים ומנויים — כפיים'])]
 class extends Component
 {
     use Notifies;
+    use WithFileUploads;
 
     // ===== תוכניות (PROGRAM) =====
     public string $programName = '';
@@ -21,6 +23,7 @@ class extends Component
     public string $programType = '';
     public string $programDuration = '';
     public string $programHavara = '';
+    public string $programGrades = '';
     public string $programPrice = '';
     public string $programPrice34 = '';
     public string $programPrice56 = '';
@@ -47,6 +50,14 @@ class extends Component
     public string $editProgramType = '';
     public string $editDuration = '';
     public string $editHavara = '';
+    public string $editGrades = '';
+
+    // ===== קבצים נלווים (ProgramFile) =====
+    /** The program whose files window is open. */
+    public ?int $filesProgramId = null;
+
+    /** Files chosen in that window — stored right away (updatedProgramUploads()). */
+    public array $programUploads = [];
     public string $editPrice = '';
     public string $editPrice34 = '';
     public string $editPrice56 = '';
@@ -104,6 +115,7 @@ class extends Component
             'programType' => ['nullable', 'string', 'max:255'],
             'programDuration' => ['nullable', 'string', 'max:255'],
             'programHavara' => ['nullable', 'string', 'max:255'],
+            'programGrades' => ['nullable', 'string', 'max:255'],
             'programPrice' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'programPrice34' => ['nullable', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'programPrice56' => ['nullable', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
@@ -114,6 +126,7 @@ class extends Component
             'programType' => 'סוג תכנית',
             'programDuration' => 'אורך',
             'programHavara' => 'הברה',
+            'programGrades' => 'מתאים לכיתות',
             'programPrice' => 'מחיר 1–2 כיתות',
             'programPrice34' => 'מחיר 3–4 כיתות',
             'programPrice56' => 'מחיר 5–6 כיתות',
@@ -125,6 +138,7 @@ class extends Component
             'program_type' => trim($data['programType']) ?: null,
             'duration' => trim($data['programDuration']) ?: null,
             'havara' => trim($data['programHavara']) ?: null,
+            'suitable_grades' => trim($data['programGrades']) ?: null,
             'price' => $data['programPrice'],
             'price_3_4' => $data['programPrice34'] ?: null,
             'price_5_6' => $data['programPrice56'] ?: null,
@@ -135,7 +149,7 @@ class extends Component
 
         $activityLogger->log('program.created', "נוצרה תוכנית חדשה: {$program->name}");
 
-        $this->reset(['programName', 'programDescription', 'programType', 'programDuration', 'programHavara', 'programPrice', 'programPrice34', 'programPrice56', 'programIsPremium']);
+        $this->reset(['programName', 'programDescription', 'programType', 'programDuration', 'programHavara', 'programGrades', 'programPrice', 'programPrice34', 'programPrice56', 'programIsPremium']);
         $this->resetContractDefaults();
         unset($this->programs);
 
@@ -176,6 +190,7 @@ class extends Component
         $this->editProgramType = (string) ($type === 'program' ? $item->program_type : '');
         $this->editDuration = (string) ($type === 'program' ? $item->duration : '');
         $this->editHavara = (string) ($type === 'program' ? $item->havara : '');
+        $this->editGrades = (string) ($type === 'program' ? $item->suitable_grades : '');
         $this->editPrice = (string) (float) $item->price;
         $this->editPrice34 = $item->price_3_4 !== null ? (string) (float) $item->price_3_4 : '';
         $this->editPrice56 = $item->price_5_6 !== null ? (string) (float) $item->price_5_6 : '';
@@ -198,7 +213,7 @@ class extends Component
 
     public function cancelItemEdit(): void
     {
-        $this->reset(['editingItem', 'editName', 'editDescription', 'editProgramType', 'editDuration', 'editHavara', 'editPrice', 'editPrice34', 'editPrice56', 'editFlag', 'editSchoolYear', 'editContractTemplateId']);
+        $this->reset(['editingItem', 'editName', 'editDescription', 'editProgramType', 'editDuration', 'editHavara', 'editGrades', 'editPrice', 'editPrice34', 'editPrice56', 'editFlag', 'editSchoolYear', 'editContractTemplateId']);
     }
 
     public function saveItem(ActivityLogger $activityLogger): void
@@ -218,13 +233,14 @@ class extends Component
             'editProgramType' => ['nullable', 'string', 'max:255'],
             'editDuration' => ['nullable', 'string', 'max:255'],
             'editHavara' => ['nullable', 'string', 'max:255'],
+            'editGrades' => ['nullable', 'string', 'max:255'],
             'editPrice' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'editPrice34' => ['nullable', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'editPrice56' => ['nullable', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'editFlag' => ['boolean'],
             'editSchoolYear' => $type === 'bundle' ? $this->schoolYearRule('editFlag') : ['nullable'],
             'editContractTemplateId' => $this->contractTemplateRule(),
-        ], ['editSchoolYear.required_if_accepted' => 'למנוי יש לבחור את שנת הלימודים שלו.'], ['editName' => 'שם', 'editProgramType' => 'סוג תכנית', 'editDuration' => 'אורך', 'editHavara' => 'הברה', 'editSchoolYear' => 'שנת לימודים', 'editPrice' => 'מחיר 1–2 כיתות', 'editPrice34' => 'מחיר 3–4 כיתות', 'editPrice56' => 'מחיר 5–6 כיתות', 'editContractTemplateId' => 'חוזה ברירת מחדל']);
+        ], ['editSchoolYear.required_if_accepted' => 'למנוי יש לבחור את שנת הלימודים שלו.'], ['editName' => 'שם', 'editProgramType' => 'סוג תכנית', 'editDuration' => 'אורך', 'editHavara' => 'הברה', 'editGrades' => 'מתאים לכיתות', 'editSchoolYear' => 'שנת לימודים', 'editPrice' => 'מחיר 1–2 כיתות', 'editPrice34' => 'מחיר 3–4 כיתות', 'editPrice56' => 'מחיר 5–6 כיתות', 'editContractTemplateId' => 'חוזה ברירת מחדל']);
 
         if ($type === 'program') {
             $item = Program::findOrFail((int) $id);
@@ -235,6 +251,7 @@ class extends Component
                 'program_type' => trim($data['editProgramType']) ?: null,
                 'duration' => trim($data['editDuration']) ?: null,
                 'havara' => trim($data['editHavara']) ?: null,
+                'suitable_grades' => trim($data['editGrades']) ?: null,
                 'price' => $data['editPrice'],
                 'price_3_4' => $data['editPrice34'] ?: null,
                 'price_5_6' => $data['editPrice56'] ?: null,
@@ -271,7 +288,85 @@ class extends Component
     #[Computed]
     public function programs()
     {
-        return Program::with('contractTemplate')->orderBy('name')->get();
+        return Program::with('contractTemplate')->withCount('files')->orderBy('name')->get();
+    }
+
+    // ----- קבצים נלווים -----
+
+    public function openProgramFiles(int $id): void
+    {
+        $this->filesProgramId = Program::findOrFail($id)->id;
+        $this->programUploads = [];
+        $this->resetErrorBag();
+        unset($this->filesProgram);
+        $this->dispatch('open-modal', name: 'program-files');
+    }
+
+    #[Computed]
+    public function filesProgram(): ?Program
+    {
+        return $this->filesProgramId ? Program::with('files.uploader')->find($this->filesProgramId) : null;
+    }
+
+    private function ensureCanEditCatalog(): bool
+    {
+        if (auth()->user()->hasPermission('catalog', 'edit')) {
+            return true;
+        }
+
+        $this->notifyError('אין לך הרשאת עריכה בקטלוג.');
+
+        return false;
+    }
+
+    public function updatedProgramUploads(): void
+    {
+        $program = $this->filesProgram;
+
+        if (! $program || ! $this->ensureCanEditCatalog()) {
+            $this->programUploads = [];
+
+            return;
+        }
+
+        $this->validate(
+            ['programUploads' => ['array', 'max:20'], 'programUploads.*' => ['file', 'mimes:'.\App\Models\ProgramFile::MIMES, 'max:'.\App\Models\ProgramFile::MAX_KB]],
+            [
+                'programUploads.*.mimes' => 'ניתן להעלות PDF, Word, PowerPoint, Excel או תמונות בלבד.',
+                'programUploads.*.max' => 'קובץ גדול מדי — עד 20MB לקובץ.',
+                'programUploads.max' => 'עד 20 קבצים בכל העלאה.',
+            ],
+        );
+
+        $logger = app(ActivityLogger::class);
+
+        foreach ($this->programUploads as $upload) {
+            $file = \App\Models\ProgramFile::attachTo($program, $upload, auth()->user());
+            $logger->log('program.file_uploaded', "הועלה הקובץ \"{$file->original_name}\" לתוכנית \"{$program->name}\"", [
+                'metadata' => ['program_id' => $program->id, 'file_id' => $file->id],
+            ]);
+        }
+
+        $count = count($this->programUploads);
+        $this->programUploads = [];
+        unset($this->filesProgram, $this->programs);
+        $this->notifySuccess($count === 1 ? 'הקובץ נשמר.' : "{$count} קבצים נשמרו.");
+    }
+
+    public function deleteProgramFile(int $fileId, ActivityLogger $logger): void
+    {
+        if (! $this->ensureCanEditCatalog()) {
+            return;
+        }
+
+        $file = \App\Models\ProgramFile::where('program_id', $this->filesProgramId)->findOrFail($fileId);
+        $name = $file->original_name;
+        $file->remove();
+        $logger->log('program.file_removed', "נמחק הקובץ \"{$name}\" מהתוכנית \"{$this->filesProgram?->name}\"", [
+            'metadata' => ['program_id' => $this->filesProgramId],
+        ]);
+        unset($this->filesProgram, $this->programs);
+        $this->notifySuccess('הקובץ נמחק.');
     }
 
     // ----- מארזים -----
@@ -509,6 +604,11 @@ class extends Component
                         <div><label for="programDuration">אורך</label><input type="text" id="programDuration" wire:model="programDuration"> @error('programDuration') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                         <div><label for="programHavara">הברה</label><input type="text" id="programHavara" wire:model="programHavara"> @error('programHavara') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                     </div>
+                    <div class="full">
+                        <label for="programGrades">מתאים לכיתות</label>
+                        <input type="text" id="programGrades" wire:model="programGrades">
+                        @error('programGrades') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                    </div>
                     <div class="full tier-prices">
                         <div><label for="programPrice">מחיר 1–2 כיתות</label><input type="text" id="programPrice" wire:model="programPrice" class="ltr-num" dir="ltr" placeholder="₪ 0"> @error('programPrice') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                         <div><label for="programPrice34">מחיר 3–4 כיתות</label><input type="text" id="programPrice34" wire:model="programPrice34" class="ltr-num" dir="ltr" placeholder="כמו 1–2"> @error('programPrice34') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
@@ -534,12 +634,12 @@ class extends Component
         <div class="card" style="padding:0; overflow:hidden; margin-bottom: var(--sp-md)">
             <div class="table-scroll">
             <table class="catalog-table">
-                <thead><tr><th>שם</th><th>סוג תכנית</th><th>אורך</th><th>הברה</th><th>מחיר</th><th>פרימיום</th><th>חוזה</th><th>סטטוס</th><th></th></tr></thead>
+                <thead><tr><th>שם</th><th>סוג תכנית</th><th>אורך</th><th>הברה</th><th>מתאים לכיתות</th><th>מחיר</th><th>פרימיום</th><th>חוזה</th><th>סטטוס</th><th></th></tr></thead>
                 <tbody>
                     @foreach ($this->programs as $program)
                         @if ($editingItem === "program:{$program->id}")
                         <tr>
-                            <td colspan="9" class="edit-cell">
+                            <td colspan="10" class="edit-cell">
                                 <form wire:submit="saveItem" class="form-grid catalog-edit">
                                     <div><label>שם</label><input type="text" wire:model="editName"> @error('editName') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                                     <div><label>מחיר 1–2 כיתות</label><input type="text" wire:model="editPrice" class="ltr-num" dir="ltr"> @error('editPrice') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
@@ -548,7 +648,7 @@ class extends Component
                                     <div><label for="editProgramType">סוג תכנית</label><input type="text" id="editProgramType" wire:model="editProgramType"> @error('editProgramType') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                                     <div><label for="editDuration">אורך</label><input type="text" id="editDuration" wire:model="editDuration"> @error('editDuration') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                                     <div><label for="editHavara">הברה</label><input type="text" id="editHavara" wire:model="editHavara"> @error('editHavara') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
-                                    <div></div>
+                                    <div><label for="editGrades">מתאים לכיתות</label><input type="text" id="editGrades" wire:model="editGrades"> @error('editGrades') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                                     <div class="full"><label>תיאור</label><textarea wire:model="editDescription" rows="1"></textarea></div>
                                     <div class="half"><label for="editContractTemplateId">חוזה ברירת מחדל</label>
                                         <select id="editContractTemplateId" wire:model="editContractTemplateId">
@@ -573,6 +673,7 @@ class extends Component
                             <td>{{ $program->program_type ?: '—' }}</td>
                             <td>{{ $program->duration ?: '—' }}</td>
                             <td>{{ $program->havara ?: '—' }}</td>
+                            <td>{{ $program->suitable_grades ?: '—' }}</td>
                             <td class="ltr-num" title="{{ collect(\App\Models\Program::CLASS_TIERS)->map(fn ($l, $t) => $l.': ₪'.number_format($program->priceForClassTier($t), 0))->implode(' · ') }}">₪{{ number_format((float) $program->price, 0) }}</td>
                             <td>@if ($program->is_premium)<span class="badge badge-primary">פרימיום</span>@else —@endif</td>
                             <td>{{ $program->contractTemplate?->is_active ? $program->contractTemplate->name : 'החוזה הסטנדרטי' }}</td>
@@ -583,7 +684,7 @@ class extends Component
                                     <span class="badge badge-neutral">מושבת</span>
                                 @endif
                             </td>
-                            <td class="actions"><button type="button" wire:click="editItem('program', {{ $program->id }})" class="btn btn-ghost btn-sm">עריכה</button><button type="button" wire:click="toggleProgram({{ $program->id }})" class="btn btn-ghost btn-sm">{{ $program->is_active ? 'השבתה' : 'הפעלה' }}</button></td>
+                            <td class="actions"><button type="button" wire:click="openProgramFiles({{ $program->id }})" class="btn btn-ghost btn-sm" title="קבצים נלווים">📎 {{ $program->files_count }}</button><button type="button" wire:click="editItem('program', {{ $program->id }})" class="btn btn-ghost btn-sm">עריכה</button><button type="button" wire:click="toggleProgram({{ $program->id }})" class="btn btn-ghost btn-sm">{{ $program->is_active ? 'השבתה' : 'הפעלה' }}</button></td>
                         </tr>
                     @endforeach
                 </tbody>
@@ -593,6 +694,55 @@ class extends Component
     </section>
 
     {{-- ===== מארזים ===== --}}
+    {{-- ===== קבצים נלווים של תוכנית (ProgramFile) ===== --}}
+    <x-modal name="program-files" title="קבצים נלווים{{ $this->filesProgram ? ' — '.$this->filesProgram->name : '' }}" width="720px">
+        @if ($program = $this->filesProgram)
+            <div style="display:flex; justify-content:flex-end">
+                <label class="btn btn-secondary btn-sm" style="cursor:pointer">
+                    + העלאת קבצים
+                    <input type="file" wire:model="programUploads" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.pps,.ppsx,.xls,.xlsx,image/*" style="display:none">
+                </label>
+            </div>
+            <div wire:loading wire:target="programUploads" style="font-size:var(--fs-caption); color:var(--color-text-secondary); margin-top:var(--sp-sm)">מעלה...</div>
+            @error('programUploads') <div style="color:var(--color-error); font-size:var(--fs-caption); margin-top:4px">{{ $message }}</div> @enderror
+            @foreach ($errors->get('programUploads.*') as $messages)
+                <div style="color:var(--color-error); font-size:var(--fs-caption); margin-top:4px">{{ $messages[0] }}</div>
+            @endforeach
+
+            @if ($program->files->isEmpty())
+                <p class="text-text-secondary" style="margin:var(--sp-md) 0 0">אין עדיין קבצים.</p>
+            @else
+                <div class="table-scroll" style="margin-top:var(--sp-md)">
+                <table>
+                    <thead><tr><th>קובץ</th><th>גודל</th><th>הועלה</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach ($program->files as $file)
+                            <tr wire:key="program-file-{{ $file->id }}">
+                                <td>
+                                    <a href="{{ route('programs.files.show', [$program, $file]) }}" target="_blank" style="display:inline-flex; align-items:center; gap:6px">
+                                        <span aria-hidden="true">{{ $file->isImage() ? '🖼️' : '📄' }}</span>
+                                        <span style="word-break:break-all">{{ $file->original_name }}</span>
+                                    </a>
+                                </td>
+                                <td class="ltr-num" style="white-space:nowrap">{{ $file->sizeLabel() }}</td>
+                                <td style="white-space:nowrap; font-size:var(--fs-caption)">
+                                    <span class="ltr-num">{{ $file->created_at->format('d/m/Y H:i') }}</span>
+                                    @if ($file->uploader) · {{ $file->uploader->name }} @endif
+                                </td>
+                                <td style="white-space:nowrap">
+                                    @if ($file->opensInBrowser())<a href="{{ route('programs.files.show', [$program, $file]) }}" target="_blank" class="btn btn-ghost btn-sm">צפייה</a>@endif
+                                    <a href="{{ route('programs.files.show', [$program, $file, 'download' => 1]) }}" class="btn btn-ghost btn-sm">הורדה</a>
+                                    <button type="button" wire:click="deleteProgramFile({{ $file->id }})" wire:confirm="למחוק את הקובץ &quot;{{ $file->original_name }}&quot;?" class="btn btn-ghost btn-sm" style="color:var(--color-error)">מחיקה</button>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+                </div>
+            @endif
+        @endif
+    </x-modal>
+
     {{-- ===== מארזים / מנויים — one table each (a subscription is a bundle that opens a yearly subscription) ===== --}}
     @foreach ($this->bundleSections() as $kind => $section)
     @php($isSub = $section['subscription'])

@@ -235,6 +235,7 @@ erDiagram
         string program_type "סוג תכנית — optional free text"
         string duration "אורך — optional free text"
         string havara "הברה — optional free text"
+        string suitable_grades "מתאים לכיתות — optional free text"
         decimal price
         boolean is_premium
         boolean is_subscription_type "true = program only sold as an annual subscription (creates SUBSCRIPTION on purchase)"
