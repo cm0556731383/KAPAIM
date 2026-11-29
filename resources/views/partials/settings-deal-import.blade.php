@@ -15,7 +15,17 @@
         <div class="card">
             <h3 style="margin:0 0 4px">2. העלאת הקובץ המלא לבדיקה</h3>
             <form wire:submit="checkDealImport" style="display:flex; flex-direction:column; gap:var(--sp-sm)">
-                <input type="file" id="dealFile" wire:model="dealFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+                <input type="file" id="dealFile" wire:model="dealFile" wire:key="dealFile-{{ $dealPath }}" x-on:click="$el.value = ''" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+                <div x-data="{ state: '', progress: 0 }"
+                     x-on:livewire-upload-start.window="if ($event.detail.property === 'dealFile') { state = 'uploading'; progress = 0 }"
+                     x-on:livewire-upload-progress.window="if ($event.detail.property === 'dealFile') progress = $event.detail.progress"
+                     x-on:livewire-upload-finish.window="if ($event.detail.property === 'dealFile') state = 'done'"
+                     x-on:livewire-upload-error.window="if ($event.detail.property === 'dealFile') state = 'error'"
+                     style="font-size:var(--fs-caption)">
+                    <span x-show="state === 'uploading'" x-cloak>מעלה את הקובץ… <span x-text="progress + '%'"></span></span>
+                    <span x-show="state === 'done'" x-cloak style="color:var(--color-success)">✓ הקובץ עלה — אפשר ללחוץ "בדיקת הקובץ"</span>
+                    <span x-show="state === 'error'" x-cloak style="{{ $errStyle }}">העלאת הקובץ נכשלה. אם הקובץ פתוח באקסל — יש לסגור אותו, לרענן את הדף ולבחור אותו שוב.</span>
+                </div>
                 @error('dealFile') <div style="{{ $errStyle }}">{{ $message }}</div> @enderror
                 <div>
                     <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="dealFile,checkDealImport">

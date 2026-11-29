@@ -1980,7 +1980,7 @@ class extends Component
             <div class="card">
                 <h3 style="margin:0 0 4px">2. העלאת הקובץ המלא לבדיקה</h3>
                 <form wire:submit="checkImport" style="display:flex; flex-direction:column; gap:var(--sp-sm)">
-                    <input type="file" id="importFile" wire:model="importFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+                    <input type="file" id="importFile" wire:model="importFile" wire:key="importFile-{{ $importPath }}" x-on:click="$el.value = ''" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
                     @error('importFile') <div style="{{ $errStyle }}">{{ $message }}</div> @enderror
                     <div>
                         <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="importFile,checkImport">
