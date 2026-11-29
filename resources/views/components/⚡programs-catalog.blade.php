@@ -506,11 +506,17 @@ class extends Component
 
 
     {{-- ===== תוכניות ===== --}}
-    <section class="settings-section">
-        <div class="section-head">
-            <div>
-                <h2>תוכניות</h2>
-            </div>
+    <section class="settings-section catalog-section" :class="open && 'is-open'" x-data="{ open: false, q: '', match(el) { const t = this.q.trim().toLowerCase(); return ! t || el.textContent.toLowerCase().includes(t) } }">
+        <div class="catalog-section-head">
+            <button type="button" class="catalog-toggle" @click="open = ! open" :aria-expanded="open">
+                <svg class="catalog-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                <span class="icon-chip tone-primary"><svg aria-hidden="true"><use href="#icon-catalog"></use></svg></span>
+                <span class="catalog-toggle-text">
+                    <h2>תוכניות</h2>
+                    <span class="catalog-toggle-meta">@php($n = $this->programs->count())@php($a = $this->programs->where('is_active', true)->count()){{ $n === 1 ? 'תוכנית אחת' : $n.' תוכניות' }} · {{ $a }} פעילות</span>
+                </span>
+            </button>
+            <div class="catalog-section-actions">
             <x-modal trigger-label="+ תוכנית חדשה" title="תוכנית חדשה">
                 <form wire:submit="addProgram" class="form-grid">
                     <div class="full">
@@ -558,8 +564,10 @@ class extends Component
                     <div class="full"><button type="submit" class="btn btn-primary">יצירת תוכנית</button></div>
                 </form>
             </x-modal>
+            </div>
         </div>
-        <div class="card" style="padding:0; overflow:hidden; margin-bottom: var(--sp-md)">
+        <div class="catalog-section-body" x-show="open" x-collapse x-cloak>
+            <div class="catalog-search"><svg aria-hidden="true"><use href="#icon-search"></use></svg><input type="search" x-model="q" placeholder="חיפוש בתוכניות…" aria-label="חיפוש בתוכניות…"></div>
             <div class="table-scroll">
             <table class="catalog-table">
                 <thead><tr><th>שם</th><th>סוג תכנית</th><th>אורך</th><th>הברה</th><th>מתאים לכיתות</th><th>קבצים נלווים</th><th>מחיר</th><th>פרימיום</th><th>חוזה</th><th>סטטוס</th><th></th></tr></thead>
@@ -597,7 +605,7 @@ class extends Component
                         </tr>
                         @continue
                         @endif
-                        <tr>
+                        <tr data-row x-show="match($el)">
                             <td>{{ $program->name }}</td>
                             <td>{{ $program->program_type ?: '—' }}</td>
                             <td>{{ $program->duration ?: '—' }}</td>
@@ -617,6 +625,7 @@ class extends Component
                             <td class="actions"><button type="button" wire:click="editItem('program', {{ $program->id }})" class="btn btn-ghost btn-sm">עריכה</button><button type="button" wire:click="toggleProgram({{ $program->id }})" class="btn btn-ghost btn-sm">{{ $program->is_active ? 'השבתה' : 'הפעלה' }}</button></td>
                         </tr>
                     @endforeach
+                    <tr x-show="q.trim() && ! [...$el.parentElement.querySelectorAll('tr[data-row]')].some(r => match(r))" x-cloak><td colspan="11" class="text-text-secondary" style="text-align:center">לא נמצאו תוכניות שמתאימות לחיפוש.</td></tr>
                 </tbody>
             </table>
             </div>
@@ -627,12 +636,17 @@ class extends Component
     {{-- ===== מארזים / מנויים — one table each (a subscription is a bundle that opens a yearly subscription) ===== --}}
     @foreach ($this->bundleSections() as $kind => $section)
     @php($isSub = $section['subscription'])
-    <section class="settings-section" wire:key="bundle-section-{{ $kind }}">
-        <div class="section-head">
-            <div>
-                <h2>{{ $section['title'] }}</h2>
-            </div>
-            <div style="display:flex; gap:var(--sp-sm)">
+    <section class="settings-section catalog-section" :class="open && 'is-open'" wire:key="bundle-section-{{ $kind }}" x-data="{ open: false, q: '', match(el) { const t = this.q.trim().toLowerCase(); return ! t || el.textContent.toLowerCase().includes(t) } }">
+        <div class="catalog-section-head">
+            <button type="button" class="catalog-toggle" @click="open = ! open" :aria-expanded="open">
+                <svg class="catalog-chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+                <span class="icon-chip tone-primary"><svg aria-hidden="true"><use href="#{{ $isSub ? 'icon-star' : 'icon-deals' }}"></use></svg></span>
+                <span class="catalog-toggle-text">
+                    <h2>{{ $section['title'] }}</h2>
+                    <span class="catalog-toggle-meta">@php($n = $section['rows']->count())@php($a = $section['rows']->where('is_active', true)->count()){{ $n === 1 ? $section['item'].' אחד' : $n.' '.$section['title'] }} · {{ $a }} פעילים</span>
+                </span>
+            </button>
+            <div class="catalog-section-actions">
                 <x-modal trigger-label="+ {{ $section['item'] }} חדש" title="{{ $section['item'] }} חדש">
                     <form wire:submit="addBundle(@js($isSub))" class="form-grid">
                         <div class="full">
@@ -710,7 +724,8 @@ class extends Component
                 </x-modal>
             </div>
         </div>
-        <div class="card" style="padding:0; overflow:hidden; margin-bottom: var(--sp-md)">
+        <div class="catalog-section-body" x-show="open" x-collapse x-cloak>
+            <div class="catalog-search"><svg aria-hidden="true"><use href="#icon-search"></use></svg><input type="search" x-model="q" placeholder="חיפוש ב{{ $section['title'] }}…" aria-label="חיפוש ב{{ $section['title'] }}…"></div>
             <div class="table-scroll">
             <table class="catalog-table">
                 <thead><tr><th>שם</th><th>מחיר</th>@if ($isSub)<th>שנת לימודים</th>@endif<th>{{ $isSub ? 'תוכניות ומארזים כלולים' : 'תוכניות כלולות' }}</th><th>חוזה</th><th>סטטוס</th><th></th></tr></thead>
@@ -752,7 +767,7 @@ class extends Component
                         </tr>
                         @continue
                         @endif
-                        <tr wire:key="bundle-row-{{ $bundle->id }}">
+                        <tr wire:key="bundle-row-{{ $bundle->id }}" data-row x-show="match($el)">
                             <td>{{ $bundle->name }}</td>
                             <td class="ltr-num" title="{{ collect(\App\Models\Program::CLASS_TIERS)->map(fn ($l, $t) => $l.': ₪'.number_format($bundle->priceForClassTier($t), 0))->implode(' · ') }}">₪{{ number_format((float) $bundle->price, 0) }}</td>
                             @if ($isSub)
@@ -784,6 +799,7 @@ class extends Component
                     @empty
                         <tr><td colspan="{{ $isSub ? 7 : 6 }}" class="text-text-secondary" style="text-align:center">אין עדיין {{ $section['title'] }}.</td></tr>
                     @endforelse
+                    <tr x-show="q.trim() && ! [...$el.parentElement.querySelectorAll('tr[data-row]')].some(r => match(r))" x-cloak><td colspan="{{ $isSub ? 7 : 6 }}" class="text-text-secondary" style="text-align:center">לא נמצאו {{ $section['title'] }} שמתאימים לחיפוש.</td></tr>
                 </tbody>
             </table>
             </div>
