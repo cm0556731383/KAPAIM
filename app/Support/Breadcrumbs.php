@@ -26,7 +26,7 @@ class Breadcrumbs
         'suppliers' => ['ספקים', 'suppliers.view'],
         'expenses' => ['הוצאות', 'expenses.view'],
         'cashflow-report' => ['דוח הכנסות והוצאות', 'cashflow-report.view'],
-        'programs-catalog' => ['קטלוג תוכניות ומארזים', 'catalog.view'],
+        'programs-catalog' => ['קטלוג תוכניות, מארזים ומנויים', 'catalog.view'],
         'settings' => ['הגדרות מערכת', 'settings.view'],
         'users-roles' => ['משתמשות והרשאות', 'users.view'],
         'activity-log' => ['יומן פעילות', 'activity-log.view'],

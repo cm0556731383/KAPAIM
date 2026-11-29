@@ -77,9 +77,11 @@ class CatalogImportTest extends TestCase
         return Livewire::actingAs($this->owner)->test('settings')->set('activeTab', 'import')->set('importKind', 'catalog');
     }
 
-    public function test_the_template_has_a_programs_sheet_and_a_bundles_sheet_with_every_catalog_field(): void
+    public function test_the_template_has_programs_bundles_and_subscriptions_sheets_with_every_catalog_field(): void
     {
         Program::create(['name' => 'קיימת', 'price' => 100, 'is_active' => true]);
+        Bundle::create(['name' => 'מארז קיים', 'price' => 100, 'is_active' => true]);
+        Bundle::create(['name' => 'מנוי קיים', 'price' => 100, 'is_subscription_type' => true, 'school_year' => 5787, 'is_active' => true]);
 
         $response = $this->actingAs($this->owner)->get(route('settings.import-catalog-template'))->assertOk();
         $path = tempnam(sys_get_temp_dir(), 'tpl');
@@ -88,12 +90,19 @@ class CatalogImportTest extends TestCase
 
         $programs = $book->getSheetByName('תוכניות');
         $bundles = $book->getSheetByName('מארזים');
+        $subscriptions = $book->getSheetByName('מנויים');
         $this->assertSame(0, $book->getIndex($programs));
+        $this->assertSame(1, $book->getIndex($bundles));
+        $this->assertSame(2, $book->getIndex($subscriptions));
         $this->assertSame('שם *', $programs->getCell('A1')->getValue());
         $this->assertSame('מחיר 1–2 כיתות *', $programs->getCell('C1')->getValue());
         $this->assertSame(count(CatalogImport::columns('programs')), Coordinate::columnIndexFromString($programs->getHighestDataColumn()));
         $this->assertSame(count(CatalogImport::columns('bundles')), Coordinate::columnIndexFromString($bundles->getHighestDataColumn()));
-        $this->assertSame('קיימת', $book->getSheetByName('קיים בקטלוג')->getCell('A2')->getValue());
+        $this->assertSame(count(CatalogImport::columns('subscriptions')), Coordinate::columnIndexFromString($subscriptions->getHighestDataColumn()));
+        $this->assertNotContains('מארז מנוי שנתי', $bundles->rangeToArray('A1:Z1')[0]);
+        $this->assertContains('שנת לימודים *', $subscriptions->rangeToArray('A1:Z1')[0]);
+        $existing = $book->getSheetByName('קיים בקטלוג');
+        $this->assertSame(['קיימת', 'מארז קיים', 'מנוי קיים'], [$existing->getCell('A2')->getValue(), $existing->getCell('D2')->getValue(), $existing->getCell('G2')->getValue()]);
         $this->assertNotNull($book->getSheetByName('הוראות'));
     }
 
@@ -109,7 +118,9 @@ class CatalogImportTest extends TestCase
                 ],
                 'bundles' => [
                     ['name' => 'מארז בסיס', 'price' => 1800, 'programs' => "מוגנות\nתוכנית ותיקה"],
-                    ['name' => 'מנוי שנתי', 'price' => 5000, 'price_5_6' => 7000, 'flag' => 'כן', 'school_year' => 'תשפ"ח', 'programs' => 'זהירות בדרכים', 'included_bundles' => 'מארז בסיס'],
+                ],
+                'subscriptions' => [
+                    ['name' => 'מנוי שנתי', 'price' => 5000, 'price_5_6' => 7000, 'school_year' => 'תשפ"ח', 'programs' => 'זהירות בדרכים', 'included_bundles' => 'מארז בסיס'],
                 ],
             ]))
             ->call('checkCatalogImport')
@@ -118,7 +129,7 @@ class CatalogImportTest extends TestCase
             ->assertSet('catalogCheck.invalid', [])
             ->tap(fn () => $this->assertSame(1, Program::count()))
             ->call('runCatalogImport')
-            ->assertSee('היבוא הסתיים: נוספו 2 תוכניות ו־2 מארזים');
+            ->assertSee('היבוא הסתיים: נוספו 2 תוכניות, 1 מארזים ו־1 מנויים');
 
         $program = Program::where('name', 'מוגנות')->sole();
         $this->assertSame('תוכנית שנתית', $program->description);
@@ -162,11 +173,14 @@ class CatalogImportTest extends TestCase
                     ['name' => 'חדשה', 'price' => 50],
                 ],
                 'bundles' => [
-                    ['name' => 'מארז', 'price' => 900, 'programs' => 'חדשה, לא קיימת', 'included_bundles' => 'משהו'],
+                    ['name' => 'מארז', 'price' => 900, 'programs' => 'חדשה, לא קיימת'],
+                ],
+                'subscriptions' => [
+                    ['name' => 'מארז', 'price' => 900, 'school_year' => '5787', 'included_bundles' => 'משהו'],
                 ],
             ]))
             ->call('checkCatalogImport')
-            ->assertSee('כבר קיים בקטלוג')
+            ->assertSee('כבר קיימת בקטלוג')
             ->assertSee('השם מופיע כבר בשורה 3')
             ->assertSee('wire:model="catalogFixes.programs.3.price"', false);
 
@@ -174,10 +188,12 @@ class CatalogImportTest extends TestCase
         $this->assertSame(['name'], array_keys($invalid['programs2']['fields']));
         $this->assertSame(['price', 'flag', 'contract'], array_keys($invalid['programs3']['fields']));
         $this->assertSame(['name'], array_keys($invalid['programs4']['fields']));
-        $this->assertSame(['programs', 'included_bundles'], array_keys($invalid['bundles2']['fields']));
+        $this->assertSame(['programs'], array_keys($invalid['bundles2']['fields']));
+        $this->assertSame(['name', 'included_bundles'], array_keys($invalid['subscriptions2']['fields']));
+        $this->assertStringContainsString('מארז ומנוי לא יכולים להיות באותו שם', $invalid['subscriptions2']['fields']['name']['message']);
+        $this->assertStringContainsString('"משהו" לא נמצא', $invalid['subscriptions2']['fields']['included_bundles']['message']);
         $this->assertStringContainsString('"לא קיימת" לא נמצאה', $invalid['bundles2']['fields']['programs']['message']);
         $this->assertStringContainsString('עדיין עם שגיאות', $invalid['bundles2']['fields']['programs']['message']);
-        $this->assertSame('רק מארז מנוי שנתי יכול לכלול מארזים אחרים.', $invalid['bundles2']['fields']['included_bundles']['message']);
         $this->assertSame('אלף', $component->get('catalogFixes')['programs'][3]['price']);
 
         $component
@@ -187,11 +203,13 @@ class CatalogImportTest extends TestCase
             ->set('catalogFixes.programs.3.contract', '')
             ->set('catalogFixes.programs.4.name', 'שלישית')
             ->set('catalogFixes.bundles.2.programs', "חדשה\nקיימת")
-            ->set('catalogFixes.bundles.2.included_bundles', '')
+            ->set('catalogFixes.subscriptions.2.name', 'מנוי')
+            ->set('catalogFixes.subscriptions.2.included_bundles', 'מארז')
             ->call('fixCatalogImport')
             ->assertSet('catalogCheck.invalid', [])
             ->call('runCatalogImport')
-            ->assertSee('נוספו 3 תוכניות ו־1 מארזים');
+            ->assertSee('נוספו 3 תוכניות, 1 מארזים ו־1 מנויים');
+        $this->assertSame(['מארז'], Bundle::where('name', 'מנוי')->sole()->includedBundles->pluck('name')->all());
 
         $this->assertSame('1000.00', Program::where('name', 'חדשה')->value('price'));
         $this->assertTrue(Program::where('name', 'חדשה')->value('is_premium'));
@@ -205,47 +223,61 @@ class CatalogImportTest extends TestCase
         $component = $this->screen()
             ->set('catalogFile', $this->filledFile([
                 'programs' => [['name' => 'א', 'price' => 10], ['name' => '', 'price' => 10, 'description' => 'בלי שם']],
-                'bundles' => [
-                    ['name' => 'מנוי תשפ"ו', 'price' => 100, 'flag' => 'כן', 'school_year' => '2025-2026', 'programs' => 'א'],
-                    ['name' => 'מנוי תשפ"ז', 'price' => 120, 'flag' => 'כן', 'school_year' => '5787'],
-                    ['name' => 'מנוי מושבת', 'price' => 100, 'flag' => 'כן', 'school_year' => 'תשפ"ה', 'is_active' => 'לא', 'included_bundles' => 'מנוי ישן'],
+                'subscriptions' => [
+                    ['name' => 'מנוי תשפ"ו', 'price' => 100, 'school_year' => '2025-2026', 'programs' => 'א'],
+                    ['name' => 'מנוי תשפ"ז', 'price' => 120, 'school_year' => '5787'],
+                    ['name' => 'מנוי מושבת', 'price' => 100, 'school_year' => 'תשפ"ה', 'is_active' => 'לא', 'included_bundles' => 'מנוי ישן'],
                 ],
             ]))
             ->call('checkCatalogImport');
 
         $invalid = collect($component->get('catalogCheck.invalid'))->keyBy(fn ($r) => $r['sheet'].$r['row']);
-        $this->assertSame(['programs3', 'bundles4'], $invalid->keys()->all());
-        $this->assertStringContainsString('הוא מארז מנוי', $invalid['bundles4']['fields']['included_bundles']['message']);
+        $this->assertSame(['programs3', 'subscriptions4'], $invalid->keys()->all());
+        $this->assertStringContainsString('אי אפשר לכלול מנוי בתוך מנוי', $invalid['subscriptions4']['fields']['included_bundles']['message']);
         $this->assertSame(['name'], array_keys($invalid['programs3']['fields']));
 
-        $component->call('runCatalogImport')->assertSee('נוספו 1 תוכניות ו־2 מארזים')->assertSee('2 שורות עם שגיאות לא יובאו');
+        $component->call('runCatalogImport')->assertSee('נוספו 1 תוכניות, 0 מארזים ו־2 מנויים')->assertSee('2 שורות עם שגיאות לא יובאו');
         $this->assertSame(['א'], Program::pluck('name')->all());
         $this->assertSame(3, Bundle::where('is_subscription_type', true)->where('is_active', true)->count());
     }
 
-    public function test_a_subscription_bundle_needs_a_school_year_and_a_plain_one_cannot_have_one(): void
+    public function test_a_subscription_needs_a_school_year(): void
     {
         $component = $this->screen()
-            ->set('catalogFile', $this->filledFile(['bundles' => [
-                ['name' => 'מנוי בלי שנה', 'price' => 100, 'flag' => 'כן'],
-                ['name' => 'מנוי שנה שגויה', 'price' => 100, 'flag' => 'כן', 'school_year' => 'בקרוב'],
-                ['name' => 'רגיל עם שנה', 'price' => 100, 'school_year' => 'תשפ"ז'],
-            ]]))
+            ->set('catalogFile', $this->filledFile([
+                'bundles' => [['name' => 'רגיל', 'price' => 100]],
+                'subscriptions' => [
+                    ['name' => 'מנוי בלי שנה', 'price' => 100],
+                    ['name' => 'מנוי שנה שגויה', 'price' => 100, 'school_year' => 'בקרוב'],
+                ],
+            ]))
             ->call('checkCatalogImport');
 
-        $invalid = collect($component->get('catalogCheck.invalid'))->keyBy('row');
-        $this->assertStringContainsString('חובה למארז מנוי', $invalid[2]['fields']['school_year']['message']);
-        $this->assertStringContainsString('שנה לא מזוהה', $invalid[3]['fields']['school_year']['message']);
-        $this->assertStringContainsString('רק למארז מנוי', $invalid[4]['fields']['school_year']['message']);
+        $invalid = collect($component->get('catalogCheck.invalid'))->keyBy(fn ($r) => $r['sheet'].$r['row']);
+        $this->assertSame(['subscriptions2', 'subscriptions3'], $invalid->keys()->all());
+        $this->assertStringContainsString('חובה למנוי', $invalid['subscriptions2']['fields']['school_year']['message']);
+        $this->assertStringContainsString('שנה לא מזוהה', $invalid['subscriptions3']['fields']['school_year']['message']);
 
-        $component->set('catalogFixes.bundles.2.school_year', '5788')
-            ->set('catalogFixes.bundles.3.school_year', '5789')
-            ->set('catalogFixes.bundles.4.school_year', '')
+        $component->set('catalogFixes.subscriptions.2.school_year', '5788')
+            ->set('catalogFixes.subscriptions.3.school_year', '5789')
             ->call('fixCatalogImport')
             ->assertSet('catalogCheck.invalid', [])
             ->call('runCatalogImport');
 
-        $this->assertSame([5788, 5789, null], Bundle::orderBy('id')->pluck('school_year')->all());
+        $this->assertSame([[false, null], [true, 5788], [true, 5789]], Bundle::orderBy('id')->get()->map(fn ($b) => [$b->is_subscription_type, $b->school_year])->all());
+    }
+
+    public function test_a_file_in_the_old_layout_with_subscriptions_inside_the_bundles_sheet_is_rejected(): void
+    {
+        $book = app(CatalogImport::class)->template();
+        $book->getSheetByName('מארזים')->setCellValue('Z1', 'מארז מנוי שנתי')->setCellValue('A2', 'מנוי')->setCellValue('C2', 100);
+        $path = tempnam(sys_get_temp_dir(), 'cat').'.xlsx';
+        (new Xlsx($book))->save($path);
+
+        $this->screen()
+            ->set('catalogFile', UploadedFile::fake()->createWithContent('x.xlsx', file_get_contents($path)))
+            ->call('checkCatalogImport')
+            ->assertSee('הקובץ במבנה הישן');
     }
 
     public function test_a_file_without_the_sheets_is_rejected(): void
@@ -258,7 +290,7 @@ class CatalogImportTest extends TestCase
         $this->screen()
             ->set('catalogFile', UploadedFile::fake()->createWithContent('x.xlsx', file_get_contents($path)))
             ->call('checkCatalogImport')
-            ->assertSee('בקובץ אין גיליון "תוכניות" או "מארזים"');
+            ->assertSee('בקובץ אין גיליון &quot;תוכניות&quot;, &quot;מארזים&quot; או &quot;מנויים&quot;', false);
     }
 
     public function test_importing_needs_edit_rights_in_settings_and_in_the_catalog(): void

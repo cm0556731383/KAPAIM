@@ -1031,7 +1031,7 @@ class MaterialsMailingTest extends TestCase
             ->set('membershipBundleId', $plain->id)
             ->set('membershipItem', 'bundle:'.$other->id)
             ->call('addBundleProgram')
-            ->assertSet('catalogError', 'רק מארז שמקנה מנוי שנתי יכול לכלול מארזים אחרים.')
+            ->assertSet('catalogError', 'רק מנוי יכול לכלול מארזים אחרים.')
             ->set('membershipBundleId', $subscriptionBundle->id)
             ->set('membershipItem', 'bundle:'.$subscriptionBundle->id)
             ->call('addBundleProgram')
@@ -1039,13 +1039,14 @@ class MaterialsMailingTest extends TestCase
 
         $this->assertSame(0, \Illuminate\Support\Facades\DB::table('bundle_bundle')->count());
 
-        // Unticking "מקנה מנוי שנתי" is blocked while it includes bundles.
+        // A subscription can't be turned into a plain bundle from the edit form (2026-11-29: no such option).
         $subscriptionBundle->includedBundles()->attach($plain->id);
         Livewire::actingAs($this->owner)->test('programs-catalog')
             ->call('editItem', 'bundle', $subscriptionBundle->id)
             ->set('editFlag', false)
+            ->set('editSchoolYear', '5787')
             ->call('saveItem')
-            ->assertSet('catalogError', 'במארז זה כלולים מארזים אחרים — רק מארז שמקנה מנוי שנתי יכול לכלול מארזים. יש להסיר אותם קודם.');
+            ->assertHasNoErrors();
         $this->assertTrue($subscriptionBundle->fresh()->is_subscription_type);
     }
 

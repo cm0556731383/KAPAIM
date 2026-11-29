@@ -21,9 +21,12 @@ use Throwable;
 
 /**
  * Catalog import from Excel (settings → יבוא נתונים → תוכניות ומארזים,
- * 2026-11-24): one file with a "תוכניות" sheet and a "מארזים" sheet, the
- * same fields the catalog screen (⚡programs-catalog) asks for, checked by
- * the same rules before anything is saved.
+ * 2026-11-24): one file with a "תוכניות" sheet, a "מארזים" sheet and (since
+ * 2026-11-29, as on the catalog screen) a separate "מנויים" sheet for the
+ * subscription bundles — the same fields the catalog screen
+ * (⚡programs-catalog) asks for, checked by the same rules before anything
+ * is saved. Bundles and subscriptions are both rows of the bundles table
+ * (is_subscription_type), so their names share one namespace.
  *
  * Like the customer import it only ADDS: a name already in the catalog is a
  * row error, never an update. A bundle names its programs (and, for the
@@ -35,7 +38,10 @@ class CatalogImport
 {
     public const MAX_ROWS = 1000;
 
-    public const SHEETS = ['programs' => 'תוכניות', 'bundles' => 'מארזים'];
+    public const SHEETS = ['programs' => 'תוכניות', 'bundles' => 'מארזים', 'subscriptions' => 'מנויים'];
+
+    /** Headers of the old single bundles sheet (subscription flag inside it) — such a file must be downloaded again. */
+    private const LEGACY_BUNDLE_HEADERS = ['מארז מנוי שנתי', 'מארזים כלולים'];
 
     private const YES = ['כן', 'yes', 'y', 'true', '1', 'v', '✓'];
 
@@ -66,13 +72,24 @@ class CatalogImport
             ] + self::TAIL;
         }
 
+        if ($sheet === 'bundles') {
+            return self::COMMON + self::TAIL + [
+                'programs' => ['תוכניות במארז', false, 'שמות התוכניות, מופרדים בפסיק או בשורה חדשה — מהקטלוג או מגיליון "תוכניות" בקובץ הזה.'],
+            ];
+        }
+
         return self::COMMON + [
-            'flag' => ['מארז מנוי שנתי', false, 'כן / לא. ריק = לא. מארז מנוי פותח מנוי שנתי במכירה. אפשר כמה מארזי מנוי פעילים (למשל אחד לכל שנה).'],
-            'school_year' => ['שנת לימודים', false, 'חובה למארז מנוי: השנה שהמנוי שלה — בחירה מהרשימה, או למשל תשפ"ז / 2026-2027. המנוי של כל לקוחה שתקנה את המארז ירוץ בחודשי השנה הזו.'],
+            'school_year' => ['שנת לימודים', true, 'השנה שהמנוי שלה — בחירה מהרשימה, או למשל תשפ"ז / 2026-2027. המנוי של כל לקוחה שתקנה אותו ירוץ בחודשי השנה הזו. אפשר כמה מנויים פעילים (למשל אחד לכל שנה).'],
         ] + self::TAIL + [
-            'programs' => ['תוכניות במארז', false, 'שמות התוכניות, מופרדים בפסיק או בשורה חדשה — מהקטלוג או מגיליון "תוכניות" בקובץ הזה.'],
-            'included_bundles' => ['מארזים כלולים', false, 'רק למארז מנוי: שמות מארזים (לא מנוי) שכלולים בו, מופרדים בפסיק או בשורה חדשה.'],
+            'programs' => ['תוכניות במנוי', false, 'שמות התוכניות, מופרדים בפסיק או בשורה חדשה — מהקטלוג או מגיליון "תוכניות" בקובץ הזה.'],
+            'included_bundles' => ['מארזים במנוי', false, 'שמות מארזים (מהקטלוג או מגיליון "מארזים" בקובץ הזה) שהתוכניות שלהם נכללות במנוי, מופרדים בפסיק או בשורה חדשה.'],
         ];
+    }
+
+    /** The catalog table a sheet's rows go into — bundles and subscriptions share the bundles table. */
+    private static function table(string $sheet): string
+    {
+        return $sheet === 'programs' ? 'programs' : 'bundles';
     }
 
     // ===== The blank template =====
@@ -103,7 +120,7 @@ class CatalogImport
 
         foreach (self::SHEETS as $key => $title) {
             $sheet = new Worksheet($book, $title);
-            $book->addSheet($sheet, $key === 'programs' ? 0 : 1);
+            $book->addSheet($sheet, array_search($key, array_keys(self::SHEETS), true));
             $sheet->setRightToLeft(true);
             $index = 0;
 
@@ -169,23 +186,26 @@ class CatalogImport
         $sheet->setRightToLeft(true);
 
         $programs = Program::orderBy('name')->get(['name', 'is_active']);
-        $bundles = Bundle::orderBy('name')->get(['name', 'is_active', 'is_subscription_type']);
+        $all = Bundle::orderBy('name')->get(['name', 'is_active', 'is_subscription_type']);
+        $bundles = $all->where('is_subscription_type', false)->values();
+        $subscriptions = $all->where('is_subscription_type', true)->values();
 
-        $rows = [['תוכניות שכבר בקטלוג', 'פעילה', '', 'מארזים שכבר בקטלוג', 'פעיל', 'מנוי']];
+        $rows = [['תוכניות שכבר בקטלוג', 'פעילה', '', 'מארזים שכבר בקטלוג', 'פעיל', '', 'מנויים שכבר בקטלוג', 'פעיל']];
+        $active = fn ($item) => $item ? ($item->is_active ? 'כן' : 'לא') : '';
 
-        for ($i = 0; $i < max($programs->count(), $bundles->count()); $i++) {
+        for ($i = 0; $i < max($programs->count(), $bundles->count(), $subscriptions->count()); $i++) {
             $p = $programs[$i] ?? null;
             $b = $bundles[$i] ?? null;
-            $rows[] = [
-                $p?->name ?? '', $p ? ($p->is_active ? 'כן' : 'לא') : '', '',
-                $b?->name ?? '', $b ? ($b->is_active ? 'כן' : 'לא') : '', $b ? ($b->is_subscription_type ? 'כן' : '') : '',
-            ];
+            $s = $subscriptions[$i] ?? null;
+            $rows[] = [$p?->name ?? '', $active($p), '', $b?->name ?? '', $active($b), '', $s?->name ?? '', $active($s)];
         }
 
         $sheet->fromArray($rows, null, 'A1', true);
-        $sheet->getStyle('A1:F1')->getFont()->setBold(true);
-        $sheet->getColumnDimension('A')->setWidth(40);
-        $sheet->getColumnDimension('D')->setWidth(40);
+        $sheet->getStyle('A1:H1')->getFont()->setBold(true);
+
+        foreach (['A', 'D', 'G'] as $column) {
+            $sheet->getColumnDimension($column)->setWidth(40);
+        }
     }
 
     private function addInstructions(Spreadsheet $book): void
@@ -197,12 +217,12 @@ class CatalogImport
         $lines = [
             ['יבוא תוכניות ומארזים — הוראות מילוי'],
             [''],
-            ['• בגיליון "תוכניות" — שורה לכל תוכנית. בגיליון "מארזים" — שורה לכל מארז. אין לשנות את שורות הכותרות.'],
-            ['• עמודות המסומנות ב־* (ובצבע כתום) הן חובה. אפשר למלא רק אחד מהגיליונות.'],
-            ['• היבוא רק מוסיף: שם שכבר קיים בקטלוג (ראו גיליון "קיים בקטלוג") לא ייובא, וכך גם שם שמופיע פעמיים בקובץ. שינוי תוכנית קיימת — במסך הקטלוג.'],
-            ['• "תוכניות במארז": שמות התוכניות מופרדים בפסיק או בשורה חדשה (Alt+Enter). אפשר לכתוב תוכנית שכבר בקטלוג או תוכנית מגיליון "תוכניות" בקובץ הזה.'],
-            ['• "מארזים כלולים" — רק במארז מנוי שנתי: מארזים רגילים שהתוכניות שלהם נכללות במנוי.'],
-            ['• אפשר כמה מארזי מנוי פעילים — למשל מארז מנוי לכל שנה. למארז מנוי חובה למלא "שנת לימודים": המנוי של כל לקוחה שתקנה אותו ירוץ בחודשי השנה הזו, גם אם נמכר מראש.'],
+            ['• בגיליון "תוכניות" — שורה לכל תוכנית. בגיליון "מארזים" — שורה לכל מארז. בגיליון "מנויים" — שורה לכל מנוי שנתי. אין לשנות את שורות הכותרות.'],
+            ['• עמודות המסומנות ב־* (ובצבע כתום) הן חובה. אפשר למלא רק חלק מהגיליונות.'],
+            ['• היבוא רק מוסיף: שם שכבר קיים בקטלוג (ראו גיליון "קיים בקטלוג") לא ייובא, וכך גם שם שמופיע פעמיים בקובץ. מארז ומנוי לא יכולים להיות באותו שם. שינוי פריט קיים — במסך הקטלוג.'],
+            ['• "תוכניות במארז" / "תוכניות במנוי": שמות התוכניות מופרדים בפסיק או בשורה חדשה (Alt+Enter). אפשר לכתוב תוכנית שכבר בקטלוג או תוכנית מגיליון "תוכניות" בקובץ הזה.'],
+            ['• "מארזים במנוי": מארזים (מהקטלוג או מגיליון "מארזים") שהתוכניות שלהם נכללות במנוי. מנוי לא יכול לכלול מנוי אחר.'],
+            ['• אפשר כמה מנויים פעילים — למשל מנוי לכל שנה. למנוי חובה למלא "שנת לימודים": המנוי של כל לקוחה שתקנה אותו ירוץ בחודשי השנה הזו, גם אם נמכר מראש.'],
             ['• לפני היבוא המערכת בודקת את כל הקובץ ומציגה את השגיאות לפי גיליון ושורה. אפשר לתקן אותן במסך עצמו או בקובץ ולהעלות שוב.'],
             [''],
             ['גיליון', 'עמודה', 'חובה', 'הסבר'],
@@ -253,6 +273,11 @@ class CatalogImport
                 }
 
                 $foundSheet = true;
+
+                if ($key === 'bundles' && self::hasLegacyBundleHeaders($sheet)) {
+                    return ['fileError' => 'הקובץ במבנה הישן — המנויים עברו לגיליון נפרד "מנויים". יש להוריד את קובץ האקסל מחדש ולהעביר אליו את השורות.', 'rows' => []];
+                }
+
                 $columnOf = self::columnPositions($sheet, $key);
                 $missing = collect(self::columns($key))->filter(fn ($c, $k) => $c[1] && ! isset($columnOf[$k]))->map(fn ($c) => $c[0]);
 
@@ -285,7 +310,7 @@ class CatalogImport
         }
 
         if (! $foundSheet) {
-            return ['fileError' => 'בקובץ אין גיליון "תוכניות" או "מארזים". יש להשתמש בקובץ שהורד מכאן.', 'rows' => []];
+            return ['fileError' => 'בקובץ אין גיליון "תוכניות", "מארזים" או "מנויים". יש להשתמש בקובץ שהורד מכאן.', 'rows' => []];
         }
 
         if ($read === []) {
@@ -313,6 +338,7 @@ class CatalogImport
 
         // Pass 1: each row on its own, and names unique against the catalog and the file.
         $seen = ['programs' => [], 'bundles' => []];
+        $sheetTitle = fn (array $row) => self::SHEETS[$row['sheet']];
 
         foreach ($rows as &$row) {
             $v = $row['raw'];
@@ -331,20 +357,16 @@ class CatalogImport
             }
 
             foreach (['flag', 'is_active'] as $key) {
-                if ($v[$key] !== '' && self::flag($v[$key]) === null) {
+                if (($v[$key] ?? '') !== '' && self::flag($v[$key]) === null) {
                     $errors[$key] = 'יש לכתוב כן או לא.';
                 }
             }
 
-            if ($row['sheet'] === 'bundles') {
-                $isSubscription = self::flag($v['flag']) === true;
-
-                if ($v['school_year'] === '' && $isSubscription) {
-                    $errors['school_year'] = 'חובה למארז מנוי — יש לבחור את שנת הלימודים.';
-                } elseif ($v['school_year'] !== '' && HebrewCalendar::parseSchoolYear($v['school_year']) === null) {
+            if ($row['sheet'] === 'subscriptions') {
+                if ($v['school_year'] === '') {
+                    $errors['school_year'] = 'חובה למנוי — יש לבחור את שנת הלימודים.';
+                } elseif (HebrewCalendar::parseSchoolYear($v['school_year']) === null) {
                     $errors['school_year'] = 'שנה לא מזוהה — יש לבחור מהרשימה, או לכתוב למשל תשפ"ז או 2026-2027.';
-                } elseif ($v['school_year'] !== '' && ! $isSubscription && ! isset($errors['flag'])) {
-                    $errors['school_year'] = 'שנת לימודים רק למארז מנוי — יש לכתוב "כן" ב"מארז מנוי שנתי" או למחוק את השנה.';
                 }
             }
 
@@ -353,16 +375,20 @@ class CatalogImport
             }
 
             $name = self::key($v['name']);
-            $existing = $row['sheet'] === 'programs' ? isset($existingPrograms[$name]) : isset($existingBundles[$name]);
+            $table = self::table($row['sheet']);
 
             if ($name !== '' && ! isset($errors['name'])) {
-                if ($existing) {
-                    $errors['name'] = ($row['sheet'] === 'programs' ? 'תוכנית' : 'מארז').' בשם זה כבר קיים בקטלוג — לא ייובא.';
-                } elseif (isset($seen[$row['sheet']][$name])) {
-                    $errors['name'] = "השם מופיע כבר בשורה {$seen[$row['sheet']][$name]} בגיליון.";
+                if ($table === 'programs' && isset($existingPrograms[$name])) {
+                    $errors['name'] = 'תוכנית בשם זה כבר קיימת בקטלוג — לא תיובא.';
+                } elseif ($table === 'bundles' && ($catalog = $existingBundles[$name] ?? null)) {
+                    $errors['name'] = ($catalog->is_subscription_type ? 'מנוי' : 'מארז').' בשם זה כבר קיים בקטלוג — לא ייובא.';
+                } elseif ($first = $seen[$table][$name] ?? null) {
+                    $errors['name'] = $first['sheet'] === $row['sheet']
+                        ? "השם מופיע כבר בשורה {$first['row']} בגיליון."
+                        : "השם מופיע כבר בגיליון \"{$sheetTitle($first)}\" (שורה {$first['row']}) — מארז ומנוי לא יכולים להיות באותו שם.";
                 }
 
-                $seen[$row['sheet']][$name] ??= $row['row'];
+                $seen[$table][$name] ??= ['sheet' => $row['sheet'], 'row' => $row['row']];
             }
 
             $row['errors'] = $errors;
@@ -376,13 +402,13 @@ class CatalogImport
             $name = self::key($row['raw']['name']);
 
             if ($name !== '') {
-                $fileIndex[$row['sheet']][$name] ??= $i;
+                $fileIndex[self::table($row['sheet'])][$name] ??= $i;
             }
         }
 
-        // Pass 2: each bundle's programs.
+        // Pass 2: each bundle's / subscription's programs.
         foreach ($rows as &$row) {
-            if ($row['sheet'] !== 'bundles') {
+            if ($row['sheet'] === 'programs') {
                 continue;
             }
 
@@ -411,18 +437,12 @@ class CatalogImport
         }
         unset($row);
 
-        // Pass 3: bundles included in the subscription bundle (after pass 2, so an included bundle's own errors are known).
+        // Pass 3: bundles included in a subscription (after pass 2, so an included bundle's own errors are known).
         foreach ($rows as &$row) {
             $v = $row['raw'];
-            $included = $row['sheet'] === 'bundles' ? self::names($v['included_bundles']) : [];
+            $included = $row['sheet'] === 'subscriptions' ? self::names($v['included_bundles']) : [];
 
             if (! $included) {
-                continue;
-            }
-
-            if (self::flag($v['flag']) !== true) {
-                $row['errors']['included_bundles'] = 'רק מארז מנוי שנתי יכול לכלול מארזים אחרים.';
-
                 continue;
             }
 
@@ -433,17 +453,17 @@ class CatalogImport
                 $i = $fileIndex['bundles'][$key] ?? null;
 
                 if ($key === self::key($v['name'])) {
-                    $problems[] = 'מארז אינו יכול לכלול את עצמו';
+                    $problems[] = 'מנוי אינו יכול לכלול את עצמו';
                 } elseif ($catalog = $existingBundles[$key] ?? null) {
                     if ($catalog->is_subscription_type) {
-                        $problems[] = "\"{$bundle}\" הוא מארז מנוי — אי אפשר לכלול אותו";
+                        $problems[] = "\"{$bundle}\" הוא מנוי — אי אפשר לכלול מנוי בתוך מנוי";
                     }
                 } elseif ($i === null) {
                     $problems[] = "\"{$bundle}\" לא נמצא בקטלוג ולא בגיליון המארזים";
-                } elseif (self::flag($rows[$i]['raw']['flag']) === true) {
-                    $problems[] = "\"{$bundle}\" הוא מארז מנוי — אי אפשר לכלול אותו";
-                } elseif ($rows[$i]['errors'] || self::names($rows[$i]['raw']['included_bundles'])) {
-                    $problems[] = "\"{$bundle}\" (שורה {$rows[$i]['row']}) עדיין עם שגיאות";
+                } elseif ($rows[$i]['sheet'] === 'subscriptions') {
+                    $problems[] = "\"{$bundle}\" הוא מנוי — אי אפשר לכלול מנוי בתוך מנוי";
+                } elseif ($rows[$i]['errors']) {
+                    $problems[] = "\"{$bundle}\" (גיליון מארזים, שורה {$rows[$i]['row']}) עדיין עם שגיאות";
                 }
             }
 
@@ -483,11 +503,13 @@ class CatalogImport
             return $data + ['is_premium' => self::flag($v['flag']) === true];
         }
 
+        $isSubscription = $sheet === 'subscriptions';
+
         return $data + [
-            'is_subscription_type' => self::flag($v['flag']) === true,
-            'school_year' => HebrewCalendar::parseSchoolYear($v['school_year']),
+            'is_subscription_type' => $isSubscription,
+            'school_year' => $isSubscription ? HebrewCalendar::parseSchoolYear($v['school_year']) : null,
             'programs' => self::names($v['programs']),
-            'included_bundles' => self::names($v['included_bundles']),
+            'included_bundles' => $isSubscription ? self::names($v['included_bundles']) : [],
         ];
     }
 
@@ -548,7 +570,7 @@ class CatalogImport
      * Imports the rows that passed analyze(), all in one transaction — a
      * bundle and the programs it names arrive together or not at all.
      *
-     * @return array{programs: int, bundles: int}
+     * @return array{programs: int, bundles: int, subscriptions: int}
      */
     public function import(array $rows, User $user, ActivityLogger $activityLogger): array
     {
@@ -570,13 +592,10 @@ class CatalogImport
                 $programs[] = Program::create($row['data']);
             }
 
-            foreach ($valid as $row) {
-                if ($row['sheet'] !== 'bundles') {
-                    continue;
-                }
-
+            // Plain bundles before subscriptions — a subscription may include a bundle from this file.
+            foreach (array_merge(array_filter($valid, fn ($row) => $row['sheet'] === 'bundles'), array_filter($valid, fn ($row) => $row['sheet'] === 'subscriptions')) as $row) {
                 if (Bundle::whereRaw('LOWER(TRIM(name)) = ?', [self::key($row['data']['name'])])->exists()) {
-                    throw new \RuntimeException("המארז \"{$row['data']['name']}\" נוסף לקטלוג בינתיים — יש לבדוק את הקובץ שוב.");
+                    throw new \RuntimeException("\"{$row['data']['name']}\" נוסף לקטלוג בינתיים — יש לבדוק את הקובץ שוב.");
                 }
 
                 $bundles[] = [Bundle::create(collect($row['data'])->except(['programs', 'included_bundles'])->all()), $row['data']];
@@ -598,7 +617,10 @@ class CatalogImport
             return ['programs' => $programs, 'bundles' => array_column($bundles, 0)];
         });
 
-        $activityLogger->log('catalog.imported', 'יובאו מקובץ אקסל '.count($result['programs']).' תוכניות ו־'.count($result['bundles']).' מארזים', [
+        $subscriptions = count(array_filter($result['bundles'], fn ($b) => $b->is_subscription_type));
+        $bundles = count($result['bundles']) - $subscriptions;
+
+        $activityLogger->log('catalog.imported', 'יובאו מקובץ אקסל '.count($result['programs'])." תוכניות, {$bundles} מארזים ו־{$subscriptions} מנויים", [
             'user' => $user,
             'metadata' => [
                 'program_ids' => array_map(fn ($p) => $p->id, $result['programs']),
@@ -606,7 +628,7 @@ class CatalogImport
             ],
         ]);
 
-        return ['programs' => count($result['programs']), 'bundles' => count($result['bundles'])];
+        return ['programs' => count($result['programs']), 'bundles' => $bundles, 'subscriptions' => $subscriptions];
     }
 
     // ===== Helpers =====
@@ -615,6 +637,20 @@ class CatalogImport
     public static function contractNames(): array
     {
         return DocumentTemplate::where('is_active', true)->where('document_type', 'contract')->orderBy('name')->pluck('name')->unique()->values()->all();
+    }
+
+    private static function hasLegacyBundleHeaders(Worksheet $sheet): bool
+    {
+        $highest = Coordinate::columnIndexFromString($sheet->getHighestDataColumn());
+        $legacy = array_map(fn ($h) => self::normalizeHeader($h), self::LEGACY_BUNDLE_HEADERS);
+
+        for ($i = 1; $i <= $highest; $i++) {
+            if (in_array(self::normalizeHeader((string) $sheet->getCell([$i, 1])->getValue()), $legacy, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function columnPositions(Worksheet $sheet, string $key): array

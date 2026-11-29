@@ -3,7 +3,7 @@
 @php($sheetNames = \App\Services\CatalogImport::SHEETS)
 <section class="settings-section">
     <div class="section-head">
-        <h2>יבוא תוכניות ומארזים מאקסל</h2>
+        <h2>יבוא תוכניות, מארזים ומנויים מאקסל</h2>
     </div>
 
     <div class="cols2">
@@ -29,7 +29,7 @@
 
     @if ($catalogResult)
         <div class="card" style="margin-top: var(--sp-md)">
-            <h3 style="margin:0 0 var(--sp-sm)">✓ היבוא הסתיים: נוספו {{ $catalogResult['programs'] }} תוכניות ו־{{ $catalogResult['bundles'] }} מארזים</h3>
+            <h3 style="margin:0 0 var(--sp-sm)">✓ היבוא הסתיים: נוספו {{ $catalogResult['programs'] }} תוכניות, {{ $catalogResult['bundles'] }} מארזים ו־{{ $catalogResult['subscriptions'] ?? 0 }} מנויים</h3>
             @if (! empty($catalogResult['skipped']))
                 <p style="{{ $errStyle }}">{{ $catalogResult['skipped'] }} שורות עם שגיאות לא יובאו. אפשר להעלות את הקובץ שוב כדי לתקן אותן.</p>
             @endif
@@ -60,7 +60,7 @@
                     <button type="button" class="import-group-head" @click="open = !open" :aria-expanded="open">
                         <span class="import-group-arrow" :class="open && 'open'">◀</span>
                         <span class="badge badge-success">{{ count($valid) }}</span>
-                        <strong>תוכניות ומארזים תקינים</strong>
+                        <strong>שורות תקינות</strong>
                     </button>
                     <div x-show="open" x-cloak class="import-group-body">
                         @if ($valid)
@@ -77,9 +77,9 @@
                                             <td style="font-size:var(--fs-caption)">
                                                 @if (! $row['data']['is_active'])<span class="badge badge-neutral">לא פעיל</span>@endif
                                                 @if ($row['data']['is_premium'] ?? false)<span class="badge badge-neutral">פרימיום</span>@endif
-                                                @if ($row['data']['is_subscription_type'] ?? false)<span class="badge badge-neutral">מארז מנוי {{ $row['data']['school_year'] ? \App\Services\HebrewCalendar::schoolYearLabel($row['data']['school_year']) : '' }}</span>@endif
+                                                @if ($row['data']['is_subscription_type'] ?? false)<span class="badge badge-neutral">מנוי {{ $row['data']['school_year'] ? \App\Services\HebrewCalendar::schoolYearLabel($row['data']['school_year']) : '' }}</span>@endif
                                                 @if ($row['data']['programs'] ?? [])<div>תוכניות: {{ implode(', ', $row['data']['programs']) }}</div>@endif
-                                                @if ($row['data']['included_bundles'] ?? [])<div>מארזים כלולים: {{ implode(', ', $row['data']['included_bundles']) }}</div>@endif
+                                                @if ($row['data']['included_bundles'] ?? [])<div>מארזים במנוי: {{ implode(', ', $row['data']['included_bundles']) }}</div>@endif
                                             </td>
                                         </tr>
                                     @endforeach
@@ -165,8 +165,8 @@
                     <div style="display:flex; gap:var(--sp-sm); flex-wrap:wrap">
                         @if ($canImport)
                             <button type="button" wire:click="runCatalogImport" wire:loading.attr="disabled" wire:target="runCatalogImport" class="btn btn-primary"
-                                wire:confirm="להוסיף לקטלוג {{ count($valid) }} תוכניות ומארזים?">
-                                ייבוא {{ count($valid) }} {{ $invalid ? 'השורות התקינות' : 'תוכניות ומארזים' }}
+                                wire:confirm="להוסיף לקטלוג {{ count($valid) }} פריטים?">
+                                ייבוא {{ count($valid) }} {{ $invalid ? 'השורות התקינות' : 'פריטים' }}
                             </button>
                         @else
                             <span class="text-text-secondary" style="font-size:var(--fs-caption)">ליבוא עצמו נדרשת הרשאת עריכה בהגדרות ובקטלוג התוכניות.</span>

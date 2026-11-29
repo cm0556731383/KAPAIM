@@ -1958,7 +1958,7 @@ class extends Component
     @php($errStyle = 'color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;')
     <div class="tabs" style="margin-bottom: var(--sp-md)">
         <span class="{{ $importKind === 'customers' ? 'active' : '' }}" wire:click="$set('importKind', 'customers')">לקוחות</span>
-        <span class="{{ $importKind === 'catalog' ? 'active' : '' }}" wire:click="$set('importKind', 'catalog')">תוכניות ומארזים</span>
+        <span class="{{ $importKind === 'catalog' ? 'active' : '' }}" wire:click="$set('importKind', 'catalog')">תוכניות, מארזים ומנויים</span>
         <span class="{{ $importKind === 'deals' ? 'active' : '' }}" wire:click="$set('importKind', 'deals')">עסקאות</span>
     </div>
     @if ($importKind === 'catalog')

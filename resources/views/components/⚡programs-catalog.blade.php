@@ -10,7 +10,7 @@ use Livewire\Attributes\Layout;
 use Livewire\Component;
 
 new
-#[Layout('layouts.app', ['title' => 'קטלוג תוכניות ומארזים — כפיים'])]
+#[Layout('layouts.app', ['title' => 'קטלוג תוכניות, מארזים ומנויים — כפיים'])]
 class extends Component
 {
     use Notifies;
@@ -189,6 +189,11 @@ class extends Component
         [$type, $id] = explode(':', (string) $this->editingItem) + [null, null];
         $table = $type === 'program' ? 'programs' : 'bundles';
 
+        // A bundle stays in its section: מארז or מנוי is chosen at creation and can't be switched (2026-11-29).
+        if ($type === 'bundle') {
+            $this->editFlag = (bool) Bundle::findOrFail((int) $id)->is_subscription_type;
+        }
+
         $data = $this->validate([
             'editName' => ['required', 'string', 'max:255', "unique:{$table},name,".(int) $id],
             'editDescription' => ['nullable', 'string'],
@@ -198,7 +203,7 @@ class extends Component
             'editFlag' => ['boolean'],
             'editSchoolYear' => $type === 'bundle' ? $this->schoolYearRule('editFlag') : ['nullable'],
             'editContractTemplateId' => $this->contractTemplateRule(),
-        ], ['editSchoolYear.required_if_accepted' => 'למארז מנוי יש לבחור את שנת הלימודים שלו.'], ['editName' => 'שם', 'editSchoolYear' => 'שנת לימודים', 'editPrice' => 'מחיר 1–2 כיתות', 'editPrice34' => 'מחיר 3–4 כיתות', 'editPrice56' => 'מחיר 5–6 כיתות', 'editContractTemplateId' => 'חוזה ברירת מחדל']);
+        ], ['editSchoolYear.required_if_accepted' => 'למנוי יש לבחור את שנת הלימודים שלו.'], ['editName' => 'שם', 'editSchoolYear' => 'שנת לימודים', 'editPrice' => 'מחיר 1–2 כיתות', 'editPrice34' => 'מחיר 3–4 כיתות', 'editPrice56' => 'מחיר 5–6 כיתות', 'editContractTemplateId' => 'חוזה ברירת מחדל']);
 
         if ($type === 'program') {
             $item = Program::findOrFail((int) $id);
@@ -217,18 +222,6 @@ class extends Component
             \App\Models\MailingList::where('program_id', $item->id)->where('name', $oldName)->update(['name' => $item->name]);
         } else {
             $item = Bundle::findOrFail((int) $id);
-
-            if (! $data['editFlag'] && $item->is_subscription_type && $item->includedBundles()->exists()) {
-                $this->catalogError = 'במארז זה כלולים מארזים אחרים — רק מארז שמקנה מנוי שנתי יכול לכלול מארזים. יש להסיר אותם קודם.';
-
-                return;
-            }
-
-            if ($data['editFlag'] && ! $item->is_subscription_type && $item->includedIn()->exists()) {
-                $this->catalogError = 'מארז זה כלול בתוך מארז מנוי, ולכן אינו יכול להיות בעצמו מארז מנוי. יש להסיר אותו משם קודם.';
-
-                return;
-            }
 
             $item->update([
                 'name' => $data['editName'],
@@ -259,9 +252,15 @@ class extends Component
 
     // ----- מארזים -----
 
-    public function addBundle(ActivityLogger $activityLogger): void
+    /** $subscription: which section's "new" window sent it — מארזים (false) or מנויים (true). */
+    public function addBundle(?bool $subscription = null): void
     {
+        $activityLogger = app(ActivityLogger::class);
         $this->catalogError = null;
+
+        if ($subscription !== null) {
+            $this->bundleIsSubscriptionType = $subscription;
+        }
 
         $data = $this->validate([
             'bundleName' => ['required', 'string', 'max:255', 'unique:bundles,name'],
@@ -272,9 +271,9 @@ class extends Component
             'bundleIsSubscriptionType' => ['boolean'],
             'bundleSchoolYear' => $this->schoolYearRule('bundleIsSubscriptionType'),
             'bundleContractTemplateId' => $this->contractTemplateRule(),
-        ], ['bundleSchoolYear.required_if_accepted' => 'למארז מנוי יש לבחור את שנת הלימודים שלו.'], [
+        ], ['bundleSchoolYear.required_if_accepted' => 'למנוי יש לבחור את שנת הלימודים שלו.'], [
             'bundleSchoolYear' => 'שנת לימודים',
-            'bundleName' => 'שם המארז',
+            'bundleName' => 'שם',
             'bundlePrice' => 'מחיר 1–2 כיתות',
             'bundlePrice34' => 'מחיר 3–4 כיתות',
             'bundlePrice56' => 'מחיר 5–6 כיתות',
@@ -292,7 +291,7 @@ class extends Component
             'is_active' => true,
         ]);
 
-        $activityLogger->log('bundle.created', "נוצר מארז חדש: {$bundle->name}");
+        $activityLogger->log('bundle.created', ($bundle->is_subscription_type ? 'נוצר מנוי חדש: ' : 'נוצר מארז חדש: ').$bundle->name);
 
         $this->reset(['bundleName', 'bundleDescription', 'bundlePrice', 'bundlePrice34', 'bundlePrice56', 'bundleIsSubscriptionType', 'bundleSchoolYear']);
         $this->resetContractDefaults();
@@ -377,7 +376,7 @@ class extends Component
 
         $error = match (true) {
             ! $child => 'יש לבחור תוכנית או מארז.',
-            ! $parent->is_subscription_type => 'רק מארז שמקנה מנוי שנתי יכול לכלול מארזים אחרים.',
+            ! $parent->is_subscription_type => 'רק מנוי יכול לכלול מארזים אחרים.',
             $child->id === $parent->id => 'מארז אינו יכול לכלול את עצמו.',
             $child->is_subscription_type => 'אי אפשר לכלול מארז מנוי בתוך מארז מנוי.',
             $parent->includedBundles()->whereKey($child->id)->exists() => 'המארז כבר כלול במארז זה.',
@@ -444,13 +443,22 @@ class extends Component
     {
         return Bundle::with(['programs', 'includedBundles', 'contractTemplate'])->orderBy('name')->get();
     }
+
+    /** The page's two bundle sections: מארזים (plain) and מנויים (subscription bundles) — 2026-11-29. */
+    public function bundleSections(): array
+    {
+        return [
+            'bundle' => ['title' => 'מארזים', 'item' => 'מארז', 'subscription' => false, 'rows' => $this->bundles->where('is_subscription_type', false)],
+            'subscription' => ['title' => 'מנויים', 'item' => 'מנוי', 'subscription' => true, 'rows' => $this->bundles->where('is_subscription_type', true)],
+        ];
+    }
 };
 ?>
 
 <div>
     <div class="topbar">
         <div>
-            <h1 class="mb-0.5">קטלוג תוכניות ומארזים</h1>
+            <h1 class="mb-0.5">קטלוג תוכניות, מארזים ומנויים</h1>
         </div>
     </div>
 
@@ -550,32 +558,32 @@ class extends Component
     </section>
 
     {{-- ===== מארזים ===== --}}
-    <section class="settings-section">
+    {{-- ===== מארזים / מנויים — one table each (a subscription is a bundle that opens a yearly subscription) ===== --}}
+    @foreach ($this->bundleSections() as $kind => $section)
+    @php($isSub = $section['subscription'])
+    <section class="settings-section" wire:key="bundle-section-{{ $kind }}">
         <div class="section-head">
             <div>
-                <h2>מארזים</h2>
+                <h2>{{ $section['title'] }}</h2>
             </div>
             <div style="display:flex; gap:var(--sp-sm)">
-                <x-modal trigger-label="+ מארז חדש" title="מארז חדש">
-                    <form wire:submit="addBundle" class="form-grid">
+                <x-modal trigger-label="+ {{ $section['item'] }} חדש" title="{{ $section['item'] }} חדש">
+                    <form wire:submit="addBundle(@js($isSub))" class="form-grid">
                         <div class="full">
-                            <label for="bundleName">שם</label>
-                            <input type="text" id="bundleName" wire:model="bundleName">
+                            <label for="{{ $kind }}Name">שם</label>
+                            <input type="text" id="{{ $kind }}Name" wire:model="bundleName">
                             @error('bundleName') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                         </div>
                         <div class="full">
-                            <label for="bundleDescription">תיאור</label>
-                            <textarea id="bundleDescription" wire:model="bundleDescription" rows="2"></textarea>
+                            <label for="{{ $kind }}Description">תיאור</label>
+                            <textarea id="{{ $kind }}Description" wire:model="bundleDescription" rows="2"></textarea>
                         </div>
                         <div class="full tier-prices">
-                            <div><label for="bundlePrice">מחיר 1–2 כיתות</label><input type="text" id="bundlePrice" wire:model="bundlePrice" class="ltr-num" dir="ltr" placeholder="₪ 0"> @error('bundlePrice') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
-                            <div><label for="bundlePrice34">מחיר 3–4 כיתות</label><input type="text" id="bundlePrice34" wire:model="bundlePrice34" class="ltr-num" dir="ltr" placeholder="כמו 1–2"> @error('bundlePrice34') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
-                            <div><label for="bundlePrice56">מחיר 5–6 כיתות</label><input type="text" id="bundlePrice56" wire:model="bundlePrice56" class="ltr-num" dir="ltr" placeholder="כמו 1–2"> @error('bundlePrice56') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                            <div><label for="{{ $kind }}Price">מחיר 1–2 כיתות</label><input type="text" id="{{ $kind }}Price" wire:model="bundlePrice" class="ltr-num" dir="ltr" placeholder="₪ 0"> @error('bundlePrice') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                            <div><label for="{{ $kind }}Price34">מחיר 3–4 כיתות</label><input type="text" id="{{ $kind }}Price34" wire:model="bundlePrice34" class="ltr-num" dir="ltr" placeholder="כמו 1–2"> @error('bundlePrice34') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                            <div><label for="{{ $kind }}Price56">מחיר 5–6 כיתות</label><input type="text" id="{{ $kind }}Price56" wire:model="bundlePrice56" class="ltr-num" dir="ltr" placeholder="כמו 1–2"> @error('bundlePrice56') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                         </div>
-                        <div class="full">
-                            <span class="checkbox-row"><input type="checkbox" id="bundleIsSubscriptionType" wire:model.live="bundleIsSubscriptionType"><label for="bundleIsSubscriptionType" style="margin:0">מקנה מנוי שנתי</label></span>
-                        </div>
-                        @if ($bundleIsSubscriptionType)
+                        @if ($isSub)
                             <div class="full">
                                 <label for="bundleSchoolYear">שנת לימודים</label>
                                 <select id="bundleSchoolYear" wire:model="bundleSchoolYear">
@@ -588,42 +596,40 @@ class extends Component
                             </div>
                         @endif
                         <div class="full">
-                            <label for="bundleContractTemplateId">חוזה ברירת מחדל</label>
-                            <select id="bundleContractTemplateId" wire:model="bundleContractTemplateId">
+                            <label for="{{ $kind }}ContractTemplateId">חוזה ברירת מחדל</label>
+                            <select id="{{ $kind }}ContractTemplateId" wire:model="bundleContractTemplateId">
                                 <option value="">— החוזה הסטנדרטי —</option>
                                 @foreach ($this->contractTemplates as $template)
                                     <option value="{{ $template->id }}">{{ $template->name }}</option>
                                 @endforeach
                             </select>
-                            <div class="text-text-secondary" style="font-size: var(--fs-caption); margin-top: 4px;">החוזה שנשלח יחד עם טופס ההזמנה בעסקה על פריט זה.</div>
                             @error('bundleContractTemplateId') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                         </div>
-                        <div class="full"><button type="submit" class="btn btn-primary">יצירת מארז</button></div>
+                        <div class="full"><button type="submit" class="btn btn-primary">יצירת {{ $section['item'] }}</button></div>
                     </form>
                 </x-modal>
-                <x-modal trigger-label="+ שיוך למארז" trigger-class="btn btn-secondary" title="שיוך תוכנית או מארז למארז">
+                <x-modal trigger-label="+ שיוך ל{{ $section['item'] }}" trigger-class="btn btn-secondary" title="{{ $isSub ? 'שיוך תוכנית או מארז למנוי' : 'שיוך תוכנית למארז' }}">
                     <form wire:submit="addBundleProgram" class="form-grid">
                         <div class="full">
-                            <label for="membershipBundleId">מארז</label>
-                            <select id="membershipBundleId" wire:model.live="membershipBundleId">
-                                <option value="">בחרו מארז</option>
-                                @foreach ($this->bundles as $bundle)
+                            <label for="{{ $kind }}MembershipBundleId">{{ $section['item'] }}</label>
+                            <select id="{{ $kind }}MembershipBundleId" wire:model.live="membershipBundleId">
+                                <option value="">בחרו {{ $section['item'] }}</option>
+                                @foreach ($section['rows'] as $bundle)
                                     <option value="{{ $bundle->id }}">{{ $bundle->name }}</option>
                                 @endforeach
                             </select>
                             @error('membershipBundleId') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                         </div>
-                        @php $membershipParent = $this->bundles->firstWhere('id', (int) $membershipBundleId); @endphp
                         <div class="full">
-                            <label for="membershipItem">{{ $membershipParent?->is_subscription_type ? 'תוכנית או מארז' : 'תוכנית' }}</label>
-                            <select id="membershipItem" wire:model="membershipItem">
-                                <option value="">{{ $membershipParent?->is_subscription_type ? 'בחרו תוכנית או מארז' : 'בחרו תוכנית' }}</option>
+                            <label for="{{ $kind }}MembershipItem">{{ $isSub ? 'תוכנית או מארז' : 'תוכנית' }}</label>
+                            <select id="{{ $kind }}MembershipItem" wire:model="membershipItem">
+                                <option value="">{{ $isSub ? 'בחרו תוכנית או מארז' : 'בחרו תוכנית' }}</option>
                                 <optgroup label="תוכניות">
                                     @foreach ($this->programs as $program)
                                         <option value="program:{{ $program->id }}">{{ $program->name }}</option>
                                     @endforeach
                                 </optgroup>
-                                @if ($membershipParent?->is_subscription_type)
+                                @if ($isSub)
                                     <optgroup label="מארזים">
                                         @foreach ($this->bundles->where('is_subscription_type', false) as $childBundle)
                                             <option value="bundle:{{ $childBundle->id }}">{{ $childBundle->name }}</option>
@@ -633,7 +639,7 @@ class extends Component
                             </select>
                             @error('membershipProgramId') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                         </div>
-                        <div class="full"><button type="submit" class="btn btn-primary">הוספה למארז</button></div>
+                        <div class="full"><button type="submit" class="btn btn-primary">הוספה ל{{ $section['item'] }}</button></div>
                     </form>
                 </x-modal>
             </div>
@@ -641,12 +647,12 @@ class extends Component
         <div class="card" style="padding:0; overflow:hidden; margin-bottom: var(--sp-md)">
             <div class="table-scroll">
             <table class="catalog-table">
-                <thead><tr><th>שם</th><th>מחיר</th><th>סוג</th><th>תוכניות ומארזים כלולים</th><th>חוזה</th><th>סטטוס</th><th></th></tr></thead>
+                <thead><tr><th>שם</th><th>מחיר</th>@if ($isSub)<th>שנת לימודים</th>@endif<th>{{ $isSub ? 'תוכניות ומארזים כלולים' : 'תוכניות כלולות' }}</th><th>חוזה</th><th>סטטוס</th><th></th></tr></thead>
                 <tbody>
-                    @foreach ($this->bundles as $bundle)
+                    @forelse ($section['rows'] as $bundle)
                         @if ($editingItem === "bundle:{$bundle->id}")
-                        <tr>
-                            <td colspan="7" class="edit-cell">
+                        <tr wire:key="bundle-edit-{{ $bundle->id }}">
+                            <td colspan="{{ $isSub ? 7 : 6 }}" class="edit-cell">
                                 <form wire:submit="saveItem" class="form-grid catalog-edit">
                                     <div><label>שם</label><input type="text" wire:model="editName"> @error('editName') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
                                     <div><label>מחיר 1–2 כיתות</label><input type="text" wire:model="editPrice" class="ltr-num" dir="ltr"> @error('editPrice') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
@@ -661,8 +667,7 @@ class extends Component
                                             @endforeach
                                         </select>
                                         @error('editContractTemplateId') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
-                                    <div class="half" style="align-self:end; padding-bottom:10px"><span class="checkbox-row"><input type="checkbox" id="editFlag" wire:model.live="editFlag"><label for="editFlag" style="margin:0">מקנה מנוי שנתי</label></span></div>
-                                    @if ($editFlag)
+                                    @if ($isSub)
                                         <div class="half"><label for="editSchoolYear">שנת לימודים</label>
                                             <select id="editSchoolYear" wire:model="editSchoolYear">
                                                 <option value="">— בחרו שנה —</option>
@@ -681,14 +686,16 @@ class extends Component
                         </tr>
                         @continue
                         @endif
-                        <tr>
+                        <tr wire:key="bundle-row-{{ $bundle->id }}">
                             <td>{{ $bundle->name }}</td>
                             <td class="ltr-num" title="{{ collect(\App\Models\Program::CLASS_TIERS)->map(fn ($l, $t) => $l.': ₪'.number_format($bundle->priceForClassTier($t), 0))->implode(' · ') }}">₪{{ number_format((float) $bundle->price, 0) }}</td>
-                            <td>@if ($bundle->is_subscription_type)<span class="badge" style="background:#92600D22; color:#92600D">מנוי שנתי</span>@if ($bundle->school_year)<div style="font-size:var(--fs-caption); margin-top:2px">{{ $bundle->schoolYearLabel() }}@if ($bundle->schoolYearHasEnded()) <span class="badge badge-neutral">השנה הסתיימה</span>@endif</div>@else<div style="font-size:var(--fs-caption); margin-top:2px; color:var(--color-error)">חסרה שנת לימודים</div>@endif @else —@endif</td>
+                            @if ($isSub)
+                                <td>@if ($bundle->school_year){{ $bundle->schoolYearLabel() }}@if ($bundle->schoolYearHasEnded()) <span class="badge badge-neutral">השנה הסתיימה</span>@endif @else<span style="color:var(--color-error)">חסרה שנת לימודים</span>@endif</td>
+                            @endif
                             <td>
                                 <div class="chip-list">
                                     @foreach ($bundle->includedBundles as $childBundle)
-                                        <span class="chip chip-bundle" title="מארז כלול — התוכניות שבו: {{ $childBundle->programs->pluck('name')->implode(', ') ?: 'אין עדיין' }}">מארז: {{ $childBundle->name }} <button type="button" wire:click="removeIncludedBundle({{ $bundle->id }}, {{ $childBundle->id }})" wire:confirm="להסיר את המארז &quot;{{ $childBundle->name }}&quot; מהמארז &quot;{{ $bundle->name }}&quot;?" style="background:none;border:0;cursor:pointer;color:inherit;font-weight:700;padding:0 0 0 4px" title="הסרה">×</button></span>
+                                        <span class="chip chip-bundle" title="מארז כלול — התוכניות שבו: {{ $childBundle->programs->pluck('name')->implode(', ') ?: 'אין עדיין' }}">מארז: {{ $childBundle->name }} <button type="button" wire:click="removeIncludedBundle({{ $bundle->id }}, {{ $childBundle->id }})" wire:confirm="להסיר את המארז &quot;{{ $childBundle->name }}&quot; מהמנוי &quot;{{ $bundle->name }}&quot;?" style="background:none;border:0;cursor:pointer;color:inherit;font-weight:700;padding:0 0 0 4px" title="הסרה">×</button></span>
                                     @endforeach
                                     @foreach ($bundle->programs as $program)
                                         <span class="chip">{{ $program->name }} <button type="button" wire:click="removeBundleProgram({{ $bundle->id }}, {{ $program->id }})" style="background:none;border:0;cursor:pointer;color:inherit;font-weight:700;padding:0 0 0 4px" title="הסרה">×</button></span>
@@ -708,11 +715,13 @@ class extends Component
                             </td>
                             <td class="actions"><button type="button" wire:click="editItem('bundle', {{ $bundle->id }})" class="btn btn-ghost btn-sm">עריכה</button><button type="button" wire:click="toggleBundle({{ $bundle->id }})" class="btn btn-ghost btn-sm">{{ $bundle->is_active ? 'השבתה' : 'הפעלה' }}</button></td>
                         </tr>
-                    @endforeach
+                    @empty
+                        <tr><td colspan="{{ $isSub ? 7 : 6 }}" class="text-text-secondary" style="text-align:center">אין עדיין {{ $section['title'] }}.</td></tr>
+                    @endforelse
                 </tbody>
             </table>
             </div>
         </div>
-
     </section>
+    @endforeach
 </div>

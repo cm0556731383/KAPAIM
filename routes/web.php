@@ -313,7 +313,7 @@ Route::middleware('auth')->group(function () {
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Content-Length' => strlen($xlsx),
             'Content-Disposition' => \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
-                'attachment', 'יבוא תוכניות ומארזים.xlsx', 'catalog-import.xlsx',
+                'attachment', 'יבוא תוכניות מארזים ומנויים.xlsx', 'catalog-import.xlsx',
             ),
         ]);
     })->name('settings.import-catalog-template');

@@ -63,6 +63,8 @@ class ProgramsCatalogTest extends TestCase
             ->call('saveItem')
             ->assertHasNoErrors()
             ->assertSet('catalogError', null)
+            ->tap(fn () => $this->assertFalse($other->fresh()->is_subscription_type)) // a bundle can't become a subscription
+            ->tap(fn () => $this->assertNull($other->fresh()->school_year))
             ->set('bundleName', 'מנוי תשפ"ז')
             ->set('bundlePrice', '4500')
             ->set('bundleIsSubscriptionType', true)
@@ -73,9 +75,8 @@ class ProgramsCatalogTest extends TestCase
             ->call('toggleBundle', $inactive->id)
             ->assertSet('catalogError', null);
 
-        $this->assertTrue($other->fresh()->is_subscription_type);
         $this->assertTrue($inactive->fresh()->is_active);
-        $this->assertSame(4, Bundle::where('is_subscription_type', true)->where('is_active', true)->count());
+        $this->assertSame(3, Bundle::where('is_subscription_type', true)->where('is_active', true)->count());
     }
 
     public function test_catalog_page_requires_auth(): void
@@ -170,6 +171,36 @@ class ProgramsCatalogTest extends TestCase
         $response->assertOk();
         $response->assertSee('תוכנית מוצגת');
         $response->assertSee('מארז מוצג');
+    }
+
+    /** 2026-11-29: the page has three sections — תוכניות, מארזים, מנויים — each with its own "new" window. */
+    public function test_bundles_and_subscriptions_are_listed_and_created_in_separate_sections(): void
+    {
+        Bundle::create(['name' => 'מארז רגיל', 'price' => 200, 'is_active' => true]);
+        Bundle::create(['name' => 'מנוי תשפ"ז', 'price' => 4000, 'is_subscription_type' => true, 'school_year' => 5787, 'is_active' => true]);
+
+        $html = $this->actingAs($this->owner)->get('/programs-catalog')->assertOk()
+            ->assertSee('+ מארז חדש')->assertSee('+ מנוי חדש')->getContent();
+        $bundles = mb_strpos($html, '<h2>מארזים</h2>');
+        $subscriptions = mb_strpos($html, '<h2>מנויים</h2>');
+        $this->assertNotFalse($bundles);
+        $this->assertNotFalse($subscriptions);
+        $this->assertTrue($bundles < mb_strpos($html, 'מארז רגיל') && mb_strpos($html, 'מארז רגיל') < $subscriptions);
+        $this->assertGreaterThan($subscriptions, mb_strpos($html, 'מנוי תשפ&quot;ז') ?: mb_strpos($html, 'מנוי תשפ"ז'));
+
+        Livewire::actingAs($this->owner)->test('programs-catalog')
+            ->set('bundleName', 'מנוי חדש')->set('bundlePrice', '4500')
+            ->call('addBundle', true)
+            ->assertHasErrors('bundleSchoolYear')
+            ->set('bundleSchoolYear', '5788')
+            ->call('addBundle', true)
+            ->assertHasNoErrors()
+            ->set('bundleName', 'מארז חדש')->set('bundlePrice', '500')
+            ->call('addBundle', false)
+            ->assertHasNoErrors();
+
+        $this->assertSame(5788, Bundle::where('name', 'מנוי חדש')->where('is_subscription_type', true)->value('school_year'));
+        $this->assertDatabaseHas('bundles', ['name' => 'מארז חדש', 'is_subscription_type' => false, 'school_year' => null]);
     }
 
     public function test_no_delete_route_exists_for_programs_or_bundles(): void
