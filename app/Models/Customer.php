@@ -48,6 +48,18 @@ class Customer extends Model
         return $this->belongsTo(Lead::class);
     }
 
+    /** New inquiries of this customer tracked as leads (Lead::openForReturningCustomer()), open or joined. */
+    public function returningLeads(): HasMany
+    {
+        return $this->hasMany(Lead::class, 'returning_customer_id');
+    }
+
+    /** Every lead of this customer — the one it was converted from and its returning ones. */
+    public function allLeadIds(): array
+    {
+        return array_values(array_filter([$this->lead_id, ...$this->returningLeads()->pluck('id')->all()]));
+    }
+
     public function status(): BelongsTo
     {
         return $this->belongsTo(StatusDefinition::class, 'status_id');

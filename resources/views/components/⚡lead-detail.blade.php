@@ -161,7 +161,7 @@ class extends Component
             $customer = $this->lead->convertToCustomer($activityLogger);
         } catch (\RuntimeException $e) {
             // A second click that lost the race: the conversion already happened.
-            if ($existing = $this->lead->customer()->first()) {
+            if ($existing = $this->lead->fresh()->convertedCustomer()) {
                 $this->redirect(route('customer-detail', $existing), navigate: false);
 
                 return;
@@ -307,6 +307,13 @@ class extends Component
     public function saveSchool(ActivityLogger $activityLogger): void
     {
         $this->duplicateWarning = null;
+
+        // A returning customer's school is the customer card's — edited there.
+        if ($this->lead->returning_customer_id) {
+            $this->editingSchool = false;
+
+            return;
+        }
 
         $this->cleanEmails('schoolEmail');
 
@@ -536,9 +543,16 @@ class extends Component
         $this->notifySuccess("איש קשר \"{$contact->name}\" נוסף בהצלחה.");
     }
 
+    /** Contacts this card may change — on a returning lead, only the ones added here (the rest are the customer card's). */
+    private function editableContacts()
+    {
+        return Contact::where('school_id', $this->lead->school_id)
+            ->when($this->lead->returning_customer_id, fn ($q) => $q->whereNull('customer_id'));
+    }
+
     public function editContact(int $id): void
     {
-        $contact = Contact::where('school_id', $this->lead->school_id)->findOrFail($id);
+        $contact = $this->editableContacts()->findOrFail($id);
         $this->editingContactId = $id;
         $this->contactName = $contact->name;
         $this->contactRole = (string) $contact->role;
@@ -552,7 +566,7 @@ class extends Component
 
     public function updateContact(ActivityLogger $activityLogger): void
     {
-        $contact = Contact::where('school_id', $this->lead->school_id)->findOrFail($this->editingContactId);
+        $contact = $this->editableContacts()->findOrFail($this->editingContactId);
         $data = $this->validateContact();
 
         $contact->update($data);
@@ -576,7 +590,7 @@ class extends Component
      */
     public function removeContact(int $id, ActivityLogger $activityLogger): void
     {
-        $contact = Contact::where('school_id', $this->lead->school_id)->findOrFail($id);
+        $contact = $this->editableContacts()->findOrFail($id);
         $name = $contact->name;
         $schoolId = $contact->school_id;
         $contact->delete();
@@ -601,7 +615,8 @@ class extends Component
      */
     public function restoreContact(int $id, ActivityLogger $activityLogger): void
     {
-        $contact = Contact::onlyTrashed()->where('school_id', $this->lead->school_id)->findOrFail($id);
+        $contact = Contact::onlyTrashed()->where('school_id', $this->lead->school_id)
+            ->when($this->lead->returning_customer_id, fn ($q) => $q->whereNull('customer_id'))->findOrFail($id);
         $contact->restore($activityLogger);
 
         unset($this->contacts);
@@ -1022,17 +1037,26 @@ class extends Component
         </div>
         <div style="display:flex; gap:var(--sp-sm)">
             <a href="{{ route('leads') }}" class="btn btn-ghost">חזרה לרשימה</a>
-            @if ($lead->customer)
-                <a href="{{ route('customer-detail', $lead->customer) }}" class="btn btn-primary">מעבר לכרטיס הלקוחה</a>
+            @if ($convertedCustomer = $lead->convertedCustomer())
+                <a href="{{ route('customer-detail', $convertedCustomer) }}" class="btn btn-primary">מעבר לכרטיס הלקוחה</a>
+            @elseif ($lead->isOpenReturningLead())
+                @if ($lead->returningCustomer)
+                    <a href="{{ route('customer-detail', $lead->returningCustomer) }}" class="btn btn-ghost">כרטיס הלקוחה</a>
+                @endif
+                <button type="button" class="btn btn-primary" wire:click="convertToCustomer" wire:confirm="לצרף את הליד לכרטיס הלקוחה הקיימת? אנשי הקשר והפרטים החדשים מהליד יתווספו לכרטיס הלקוחה.">צירוף לכרטיס הלקוחה</button>
             @else
                 <button type="button" class="btn btn-primary" wire:click="convertToCustomer" wire:confirm="להמיר ליד זה ללקוחה? הליד יכול להיות מומר פעם אחת בלבד.">המרה ללקוחה</button>
             @endif
         </div>
     </div>
 
-    @if ($lead->customer)
+    @if ($convertedCustomer = $lead->convertedCustomer())
         <div class="mb-8" style="background: var(--color-info-bg); color: var(--color-info); border-radius: var(--radius-control); padding: var(--sp-sm) var(--sp-md); font-size: var(--fs-small); font-weight:500;">
-            ליד זה הומר ללקוחה, והכרטיס לקריאה בלבד — ההמשך (שיחות, משימות, אנשי קשר) ב<a href="{{ route('customer-detail', $lead->customer) }}" style="color:inherit; text-decoration:underline">כרטיס הלקוחה</a>.
+            {{ $lead->returning_customer_id ? 'ליד זה צורף לכרטיס הלקוחה' : 'ליד זה הומר ללקוחה' }}, והכרטיס לקריאה בלבד — ההמשך (שיחות, משימות, אנשי קשר) ב<a href="{{ route('customer-detail', $convertedCustomer) }}" style="color:inherit; text-decoration:underline">כרטיס הלקוחה</a>.
+        </div>
+    @elseif ($lead->isOpenReturningLead())
+        <div class="mb-8" style="background: var(--color-info-bg); color: var(--color-info); border-radius: var(--radius-control); padding: var(--sp-sm) var(--sp-md); font-size: var(--fs-small); font-weight:500;">
+            לקוחה קיימת — רכישה חדשה. הנתונים מכאן יצטרפו ל<a href="{{ $lead->returningCustomer ? route('customer-detail', $lead->returningCustomer) : '#' }}" style="color:inherit; text-decoration:underline">כרטיס הלקוחה</a> רק אחרי אישור הצעת המחיר או צירוף ידני.
         </div>
     @endif
 
@@ -1043,7 +1067,9 @@ class extends Component
             <div class="card" style="margin-bottom:var(--sp-lg)">
                 <div class="contact-edit-head">
                     <h3 style="margin:0">פרטי בית ספר</h3>
-                    <button type="button" class="btn btn-ghost btn-sm" wire:click="$toggle('editingSchool')">{{ $editingSchool ? 'ביטול' : 'עריכה' }}</button>
+                    @unless ($lead->returning_customer_id)
+                        <button type="button" class="btn btn-ghost btn-sm" wire:click="$toggle('editingSchool')">{{ $editingSchool ? 'ביטול' : 'עריכה' }}</button>
+                    @endunless
                 </div>
 
                 @if ($editingSchool)
@@ -1203,7 +1229,7 @@ class extends Component
             <div class="card" style="margin-bottom:var(--sp-lg)">
                 <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:var(--sp-sm)">
                     <h3 style="margin:0">הצעות מחיר</h3>
-                    @unless ($lead->customer)
+                    @unless ($lead->convertedCustomer())
                         <button type="button" class="btn btn-secondary btn-sm" wire:click="openQuoteForm">+ הצעת מחיר</button>
                     @endunless
                 </div>
@@ -1227,7 +1253,7 @@ class extends Component
                     </div>
                 @empty
                     <p class="text-text-secondary" style="font-size:var(--fs-small); margin:0">
-                        @if ($lead->customer)
+                        @if ($lead->convertedCustomer())
                             הצעת מחיר לרכישה נוספת נשלחת מהעסקה, בכרטיס הלקוחה.
                         @else
                             עוד לא נשלחה הצעת מחיר. כשהנמענת מאשרת את ההצעה בטופס המקוון, הליד מומר ללקוחה ונפתחת עסקה לפי ההצעה.
@@ -1333,7 +1359,11 @@ class extends Component
                                 <div class="actions">
                                     @if ($contact->is_primary)<span class="badge badge-primary">ראשי</span>@endif
                                     @if ($contact->is_accounting_contact)<span class="badge badge-neutral">חשבונאי</span>@endif
-                                    <button type="button" class="btn btn-ghost btn-sm" wire:click="editContact({{ $contact->id }})">עריכה</button>
+                                    @if ($lead->returning_customer_id && $contact->customer_id)
+                                        <span class="badge badge-neutral">מכרטיס הלקוחה</span>
+                                    @else
+                                        <button type="button" class="btn btn-ghost btn-sm" wire:click="editContact({{ $contact->id }})">עריכה</button>
+                                    @endif
                                 </div>
                             </div>
                         </div>

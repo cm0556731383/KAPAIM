@@ -265,7 +265,9 @@ class extends Component
                             · ₪<span class="ltr-num">{{ number_format((float) $quote->deal->agreed_amount, 0) }}</span>
                             · <span class="ltr-num">{{ $quote->confirmed_at->format('d/m/Y H:i') }}</span>
                         </div>
-                        @if ($followUpSent)
+                        @if ($quote->isAwaitingDataApproval())
+                            <div class="pay-note" style="color:var(--color-warning)">לקוחה קיימת עם נתונים חדשים — טופס ההזמנה והחוזה ממתינים לאישור בכרטיס העסקה.</div>
+                        @elseif ($followUpSent)
                             <div class="pay-note" style="color:var(--color-success)">✓ טופס ההזמנה והחוזה נשלחו אליה במייל אחד.</div>
                         @elseif ($followUpSent === false)
                             <div class="pay-note" style="color:var(--color-error)">טופס ההזמנה והחוזה לא נשלחו: {{ $quote->lead_offer['follow_up_error'] ?? '' }} יש לשלוח אותם מכרטיס העסקה.</div>

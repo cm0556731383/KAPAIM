@@ -353,7 +353,7 @@ class Document extends Model
             throw new RuntimeException('יש לבחור תבנית פעילה של הצעת מחיר.');
         }
 
-        if ($lead->customer()->exists()) {
+        if ($lead->customer()->exists() || $lead->converted_at) {
             throw new RuntimeException('ליד זה כבר הומר ללקוחה — הצעת מחיר לרכישה נוספת נשלחת מכרטיס העסקה בכרטיס הלקוחה.');
         }
 
@@ -387,7 +387,7 @@ class Document extends Model
             throw new RuntimeException('יש לבחור תבנית פעילה של הצעת מחיר.');
         }
 
-        if ($lead->customer()->exists()) {
+        if ($lead->customer()->exists() || $lead->converted_at) {
             throw new RuntimeException('ליד זה כבר הומר ללקוחה — הצעת מחיר לרכישה נוספת נשלחת מכרטיס העסקה בכרטיס הלקוחה.');
         }
 
@@ -489,7 +489,15 @@ class Document extends Model
         $program = $items->first()?->program;
         $bundle = $items->first()?->bundle;
 
-        $contacts = Contact::where('school_id', $lead->school_id)->get();
+        // A returning customer's quote is to whoever this inquiry came from
+        // (contacts added on the lead card), not the customer's regulars.
+        $contacts = $lead->returning_customer_id
+            ? Contact::where('school_id', $lead->school_id)->whereNull('customer_id')->get()
+            : Contact::where('school_id', $lead->school_id)->get();
+
+        if ($lead->returning_customer_id && $contacts->isNotEmpty() && $contacts->where('is_primary', true)->isEmpty()) {
+            $contacts->first()->is_primary = true;
+        }
 
         if ($contacts->isEmpty()) {
             $contacts = new \Illuminate\Database\Eloquent\Collection([
@@ -575,8 +583,15 @@ class Document extends Model
     private function openDealFromLeadQuote(ActivityLogger $logger): void
     {
         $lead = $this->lead;
-        $customer = $lead->customer()->first() ?? $lead->convertToCustomer($logger);
+        // A returning customer's lead: what it adds to the customer card is
+        // kept, and the order form + contract wait for the user's approval.
+        $newData = $lead->isOpenReturningLead() ? $lead->newDataForCustomer() : [];
+        $customer = $lead->convertedCustomer() ?? $lead->convertToCustomer($logger);
         $offer = $this->lead_offer ?? [];
+
+        if ($newData !== []) {
+            $this->lead_offer = [...$offer, 'new_customer_data' => $newData, 'awaiting_data_approval' => true];
+        }
 
         try {
             $deal = Deal::createWithItems(
@@ -1351,6 +1366,54 @@ class Document extends Model
     {
         $deal = $this->deal;
 
+        if ($this->isAwaitingDataApproval()) {
+            $logger->log('document.auto_send_held', "טופס ההזמנה והחוזה של עסקה #{$deal->id} ממתינים לאישור — הליד הוסיף נתונים חדשים לכרטיס הלקוחה: ".implode('; ', $this->lead_offer['new_customer_data'] ?? []), [
+                'document_id' => $this->id, 'deal_id' => $deal->id, 'lead_id' => $this->lead_id, 'user' => null,
+            ]);
+
+            return;
+        }
+
+        $this->sendOrderFormAndContractNow($logger);
+    }
+
+    /**
+     * A returning customer's confirmed quote whose lead added data the
+     * customer card didn't have (2026-11-30): the order form and contract
+     * are held until someone approves using the customer card's data.
+     */
+    public function isAwaitingDataApproval(): bool
+    {
+        return (bool) ($this->lead_offer['awaiting_data_approval'] ?? false);
+    }
+
+    /** The held quote of a deal — see isAwaitingDataApproval(). */
+    public static function awaitingDataApprovalFor(Deal $deal): ?self
+    {
+        return self::where('deal_id', $deal->id)->whereNotNull('lead_id')->where('document_type', 'quote')->get()
+            ->first(fn (self $quote) => $quote->isAwaitingDataApproval());
+    }
+
+    /** The user approved the customer card's data: the held order form + contract go out now. */
+    public function approveDataAndSendFollowUp(ActivityLogger $logger): void
+    {
+        if (! $this->isAwaitingDataApproval() || ! $this->deal) {
+            return;
+        }
+
+        $this->update(['lead_offer' => [...$this->lead_offer, 'awaiting_data_approval' => false]]);
+
+        $logger->log('document.data_approved', "אושר שימוש בנתוני כרטיס הלקוחה לעסקה #{$this->deal_id} — טופס ההזמנה והחוזה נשלחים", [
+            'document_id' => $this->id, 'deal_id' => $this->deal_id, 'lead_id' => $this->lead_id,
+        ]);
+
+        $this->sendOrderFormAndContractNow($logger);
+    }
+
+    private function sendOrderFormAndContractNow(ActivityLogger $logger): void
+    {
+        $deal = $this->deal;
+
         $recipients = $this->recipients()->get()
             ->filter(fn (DocumentRecipient $r) => filled($r->recipient_email) && filter_var($r->recipient_email, FILTER_VALIDATE_EMAIL))
             ->map(fn (DocumentRecipient $r) => ['contact_id' => Contact::whereKey($r->contact_id)->exists() ? $r->contact_id : null, 'name' => $r->recipient_name, 'email' => $r->recipient_email])
@@ -1488,6 +1551,22 @@ class Document extends Model
     {
         // A lead's quote goes to the school's primary contacts — any contact
         // with an email when none is flagged, else the lead's own email.
+        if ($this->isPendingLeadQuote() && $this->lead->returning_customer_id) {
+            // A returning customer's quote goes to whoever this inquiry came
+            // from — contacts added on the lead card, else the lead's email —
+            // not to the customer's regular contacts.
+            $contacts = Contact::where('school_id', $this->lead->school_id)->whereNull('customer_id')->receivesGeneralMail()
+                ->orderByDesc('is_primary')->orderBy('id')->get()->filter(fn (Contact $c) => filled($c->email));
+
+            if ($contacts->isNotEmpty()) {
+                return $contacts->values();
+            }
+
+            if (filled($this->lead->email)) {
+                return collect([new Contact(['name' => $this->lead->school?->name ?? $this->lead->email, 'email' => $this->lead->email])]);
+            }
+        }
+
         if ($this->isPendingLeadQuote()) {
             $contacts = Contact::where('school_id', $this->lead->school_id)->receivesGeneralMail()->orderByDesc('is_primary')->orderBy('id')->get()
                 ->filter(fn (Contact $c) => filled($c->email));

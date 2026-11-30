@@ -1614,20 +1614,20 @@ class extends Component
     #[Computed]
     public function interactions()
     {
-        return $this->customer->lead?->interactions()->orderByDesc('occurred_at')->get() ?? collect();
+        return \App\Models\LeadInteraction::whereIn('lead_id', $this->customer->allLeadIds())->orderByDesc('occurred_at')->get();
     }
 
     #[Computed]
     public function followUps()
     {
-        return $this->customer->lead?->followUps()->orderByDesc('occurred_at')->get() ?? collect();
+        return \App\Models\FollowUp::whereIn('lead_id', $this->customer->allLeadIds())->orderByDesc('occurred_at')->get();
     }
 
     #[Computed]
     public function activityLogs()
     {
         return ActivityLog::query()
-            ->where(fn ($q) => $q->where('customer_id', $this->customer->id)->orWhere('lead_id', $this->customer->lead_id))
+            ->where(fn ($q) => $q->where('customer_id', $this->customer->id)->orWhereIn('lead_id', $this->customer->allLeadIds()))
             ->whereNotIn('activity_type', ['lead.interaction_logged', 'lead.follow_up_logged'])
             ->orderByDesc('occurred_at')
             ->get();
@@ -1703,6 +1703,9 @@ class extends Component
             <a href="{{ route('customers') }}" class="btn btn-ghost">חזרה לרשימה</a>
             @if ($customer->lead)
                 <a href="{{ route('lead-detail', $customer->lead) }}" class="btn btn-ghost">כרטיס הליד המקורי</a>
+            @endif
+            @if ($openReturningLead = \App\Models\Lead::openReturningLeadFor($customer))
+                <a href="{{ route('lead-detail', $openReturningLead) }}" class="btn btn-secondary">ליד פתוח — רכישה חדשה</a>
             @endif
         </div>
     </div>

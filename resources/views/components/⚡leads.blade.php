@@ -48,6 +48,13 @@ class extends Component
      */
     public ?string $duplicateWarning = null;
 
+    /**
+     * The school typed in is already a customer (2026-11-30): its id, while
+     * the user is asked whether this is a purchase of a new program — then
+     * a lead is opened for it again (Lead::openForReturningCustomer()).
+     */
+    public ?int $returningCustomerId = null;
+
     public function mount(): void
     {
         // Build-plan 13: a "leads.view"-only role (future "עובדת מכירות") may
@@ -64,10 +71,11 @@ class extends Component
      * school (the repeat inquiry is logged on the existing lead instead) and
      * warns — without blocking — on a fuzzy-duplicate school name/phone.
      */
-    public function addLead(ActivityLogger $activityLogger): void
+    public function addLead(ActivityLogger $activityLogger, bool $confirmedReturning = false): void
     {
         $this->leadError = null;
         $this->duplicateWarning = null;
+        $this->returningCustomerId = null;
 
         $this->cleanEmails('newEmail');
 
@@ -91,8 +99,38 @@ class extends Component
         if ($schoolName !== '') {
             $exactSchool = Lead::findExactDuplicateSchool($schoolName, $schoolPhone ?? $data['newPhone']);
 
+            $existingCustomer = $exactSchool?->customer;
+
+            // Already a customer, with no new inquiry of hers being tracked:
+            // ask whether it's a purchase of a new program before reopening.
+            if ($existingCustomer && ! Lead::openReturningLeadFor($existingCustomer)) {
+                if (! $confirmedReturning) {
+                    $this->returningCustomerId = $existingCustomer->id;
+                    $this->dispatch('close-modals');
+                    $this->dispatch('open-modal', name: 'returning-customer');
+
+                    return;
+                }
+
+                $lead = Lead::openForReturningCustomer($existingCustomer, [
+                    'assigned_user_id' => auth()->id(),
+                    'lead_source_id' => $data['newSourceId'] ?: null,
+                    'email' => $data['newEmail'],
+                    'phone' => $data['newPhone'],
+                    'notes' => $data['newNotes'] ?: null,
+                ], $activityLogger);
+
+                $lead->joinPrimaryMailingList();
+
+                $this->reset(['newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
+                $this->dispatch('close-modals');
+                $this->redirect(route('lead-detail', $lead), navigate: false);
+
+                return;
+            }
+
             if ($exactSchool) {
-                $existingLead = Lead::where('school_id', $exactSchool->id)->latest()->first();
+                $existingLead = Lead::where('school_id', $exactSchool->id)->latest('id')->first();
 
                 if ($existingLead) {
                     $this->leadError = "קיים כבר ליד עבור \"{$exactSchool->name}\" — הפנייה נרשמה על הליד הקיים ולא נוצר ליד כפול.";
@@ -151,6 +189,37 @@ class extends Component
 
         $this->dispatch('close-modals');
         $this->notifySuccess('ליד חדש נוצר בהצלחה.');
+    }
+
+    /** The user confirmed: a purchase of a new program by the existing customer. */
+    public function confirmReturningCustomer(ActivityLogger $activityLogger): void
+    {
+        $this->addLead($activityLogger, true);
+    }
+
+    /** Not a new purchase — just a repeat inquiry, logged on the customer's lead. */
+    public function declineReturningCustomer(ActivityLogger $activityLogger): void
+    {
+        $customer = \App\Models\Customer::with('school')->find($this->returningCustomerId);
+        $this->returningCustomerId = null;
+        $this->dispatch('close-modals');
+
+        if ($customer) {
+            $activityLogger->log('lead.repeat_inquiry', "פנייה חוזרת מ\"{$customer->school?->name}\" נרשמה על כרטיס הלקוחה", [
+                'lead_id' => $customer->lead_id, 'customer_id' => $customer->id, 'school_id' => $customer->school_id,
+            ]);
+            $this->notifyInfo('הפנייה נרשמה בכרטיס הלקוחה ולא נפתח ליד.');
+        }
+
+        $this->reset(['newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
+    }
+
+    #[Computed]
+    public function returningCustomer(): ?\App\Models\Customer
+    {
+        return $this->returningCustomerId
+            ? \App\Models\Customer::with('school')->withCount('deals')->find($this->returningCustomerId)
+            : null;
     }
 
     #[Computed]
@@ -294,6 +363,23 @@ class extends Component
                 <div class="full"><button type="submit" class="btn btn-primary">+ ליד חדש</button></div>
             </form>
         </x-modal>
+
+        <x-modal name="returning-customer" title="לקוחה קיימת">
+            @if ($this->returningCustomer)
+                <p style="margin-top:0">
+                    <strong>{{ $this->returningCustomer->school?->name }}</strong> כבר לקוחה במערכת ({{ $this->returningCustomer->deals_count }} עסקאות).
+                    האם מדובר בתהליך רכישה של תוכנית חדשה ללקוחה קיימת?
+                </p>
+                <p>
+                    אם כן, ייפתח כרטיס ליד חדש למעקב. הנתונים יצטרפו לכרטיס הלקוחה רק אחרי אישור הצעת המחיר או המרה ידנית.
+                </p>
+                <div style="display:flex; gap:var(--sp-sm); flex-wrap:wrap">
+                    <button type="button" class="btn btn-primary" wire:click="confirmReturningCustomer">כן, לפתוח ליד למעקב</button>
+                    <button type="button" class="btn btn-ghost" wire:click="declineReturningCustomer">לא, רק לרשום פנייה חוזרת</button>
+                    <a href="{{ route('customer-detail', $this->returningCustomer) }}" class="btn btn-ghost">לכרטיס הלקוחה</a>
+                </div>
+            @endif
+        </x-modal>
     </div>
 
 
@@ -336,7 +422,7 @@ class extends Component
                         $nextFollowUp = $lead->followUps->whereNotNull('next_at')->sortBy('next_at')->first();
                     @endphp
                     <tr class="row-link {{ $lead->isInterestedInSubscription() ? 'is-subscription' : '' }}" @if ($lead->isInterestedInSubscription()) title="מתעניינים במנוי" @endif onclick="window.location='{{ route('lead-detail', $lead) }}'">
-                        <td>{{ $lead->school?->name ?? '— (ללא בית ספר) —' }}</td>
+                        <td>{{ $lead->school?->name ?? '— (ללא בית ספר) —' }}@if ($lead->returning_customer_id) <span class="badge badge-primary">לקוחה קיימת</span>@endif</td>
                         <td>{{ $primaryContact ? $primaryContact->name.($primaryContact->role ? ', '.$primaryContact->role : '') : '—' }}</td>
                         <td>{{ $lead->source?->name ?? '—' }}</td>
                         <td>

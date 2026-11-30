@@ -1445,6 +1445,32 @@ class extends Component
             ->first();
     }
 
+    /** A returning customer's quote whose order form + contract wait for approval of the customer card's data. */
+    #[Computed]
+    public function quoteAwaitingDataApproval(): ?Document
+    {
+        return Document::awaitingDataApprovalFor($this->deal);
+    }
+
+    public function approveCustomerDataAndSend(ActivityLogger $activityLogger): void
+    {
+        $quote = $this->quoteAwaitingDataApproval;
+
+        if (! $quote) {
+            return;
+        }
+
+        $quote->approveDataAndSendFollowUp($activityLogger);
+        unset($this->quoteAwaitingDataApproval, $this->documents);
+
+        $error = $quote->fresh()->lead_offer['follow_up_error'] ?? null;
+        if ($error) {
+            $this->documentError = 'טופס ההזמנה והחוזה לא נשלחו: '.$error;
+        } else {
+            $this->notifySuccess('טופס ההזמנה והחוזה נשלחו במייל אחד.');
+        }
+    }
+
     #[Computed]
     public function totalPaid(): float
     {
@@ -1477,6 +1503,22 @@ class extends Component
             <a href="{{ route('customer-detail', $deal->customer) }}" class="btn btn-ghost">חזרה לכרטיס הלקוחה</a>
         </div>
     </div>
+
+    @if ($heldQuote = $this->quoteAwaitingDataApproval)
+        <div class="card check-reminder" role="status" style="margin-bottom:var(--sp-lg)">
+            <h3>טופס ההזמנה והחוזה ממתינים לאישור</h3>
+            <p style="margin:0 0 var(--sp-sm)">הצעת המחיר אושרה, והליד הוסיף לכרטיס הלקוחה נתונים שלא היו בו:</p>
+            <ul style="margin:0 0 var(--sp-md); padding-inline-start:20px">
+                @foreach ($heldQuote->lead_offer['new_customer_data'] ?? [] as $line)
+                    <li>{{ $line }}</li>
+                @endforeach
+            </ul>
+            <div style="display:flex; gap:6px; flex-wrap:wrap">
+                <button type="button" class="btn btn-primary btn-sm" wire:click="approveCustomerDataAndSend" wire:loading.attr="disabled" wire:confirm="לשלוח את טופס ההזמנה והחוזה לפי הנתונים שבכרטיס הלקוחה?">אישור הנתונים ושליחת טופס הזמנה וחוזה</button>
+                <a href="{{ route('customer-detail', $deal->customer) }}" class="btn btn-ghost btn-sm">בדיקה בכרטיס הלקוחה</a>
+            </div>
+        </div>
+    @endif
 
 
     {{-- A cancelled subscription deal: what was decided in the cancellation window (⚡customer-detail.blade.php). --}}

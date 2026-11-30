@@ -35,7 +35,7 @@ use RuntimeException;
  * color vs. list-screen visual grouping).
  */
 #[Fillable([
-    'school_id', 'assigned_user_id', 'lead_source_id', 'status_id',
+    'school_id', 'returning_customer_id', 'assigned_user_id', 'lead_source_id', 'status_id',
     'email', 'phone', 'sub_status', 'notes', 'converted_at',
 ])]
 class Lead extends Model
@@ -126,6 +126,106 @@ class Lead extends Model
     public function customer(): HasOne
     {
         return $this->hasOne(Customer::class);
+    }
+
+    /**
+     * A returning customer's new inquiry (2026-11-30): the existing customer
+     * this lead joins once its quote is confirmed or it is converted by hand.
+     * Until then the lead is tracked like any other, and nothing it gathers
+     * (new contacts, its own email/phone) shows on the customer card.
+     */
+    public function returningCustomer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class, 'returning_customer_id');
+    }
+
+    /** A returning customer's lead still being tracked — not joined to the customer card yet. */
+    public function isOpenReturningLead(): bool
+    {
+        return $this->returning_customer_id !== null && $this->converted_at === null;
+    }
+
+    /** The customer this lead became — its own conversion, or the existing customer a returning lead joined. */
+    public function convertedCustomer(): ?Customer
+    {
+        if ($this->customer) {
+            return $this->customer;
+        }
+
+        return $this->returning_customer_id && $this->converted_at ? $this->returningCustomer : null;
+    }
+
+    /** The customer this lead's work goes on to — its own, or the existing one a returning lead belongs to. */
+    public function linkedCustomer(): ?Customer
+    {
+        return $this->customer ?? $this->returningCustomer;
+    }
+
+    /**
+     * Opens a lead for a school that is already a customer, after the user
+     * confirmed it's a purchase of a new program (2026-11-30). The school is
+     * the customer's own; the lead keeps the email/phone it was opened with.
+     */
+    public static function openForReturningCustomer(Customer $customer, array $attributes, ActivityLogger $activityLogger): self
+    {
+        $newStatus = StatusDefinition::firstOrCreate(
+            ['scope' => 'lead', 'name' => self::NEW_STATUS_NAME],
+            ['is_active' => true, 'sort_order' => 1],
+        );
+
+        $lead = self::create([
+            ...$attributes,
+            'school_id' => $customer->school_id,
+            'returning_customer_id' => $customer->id,
+            'status_id' => $newStatus->id,
+        ]);
+
+        $activityLogger->log('lead.created', "נפתח ליד לרכישה חדשה של לקוחה קיימת: {$customer->school?->name}", [
+            'lead_id' => $lead->id, 'customer_id' => $customer->id, 'school_id' => $customer->school_id,
+        ]);
+
+        return $lead;
+    }
+
+    /** The open returning lead of this customer, if one is being tracked already. */
+    public static function openReturningLeadFor(Customer $customer): ?self
+    {
+        return self::where('returning_customer_id', $customer->id)->whereNull('converted_at')->latest('id')->first();
+    }
+
+    /**
+     * What a returning lead would add to its customer card — contacts added
+     * on the lead card, and the lead's own email/phone when no contact of the
+     * customer has them. Empty for any other lead.
+     *
+     * @return list<string>
+     */
+    public function newDataForCustomer(): array
+    {
+        if (! $this->returning_customer_id || ! $this->school_id) {
+            return [];
+        }
+
+        $customerContacts = Contact::where('customer_id', $this->returning_customer_id)->get();
+        $newContacts = Contact::where('school_id', $this->school_id)->whereNull('customer_id')->get();
+        $known = $customerContacts->concat($newContacts);
+        $lines = [];
+
+        foreach ($newContacts as $contact) {
+            $lines[] = 'איש קשר חדש: '.collect([$contact->name ?: '(ללא שם)', $contact->role, $contact->email, $contact->phone])->filter()->implode(' · ');
+        }
+
+        $email = mb_strtolower(trim((string) $this->email));
+        if ($email !== '' && ! $known->contains(fn (Contact $c) => in_array($email, [mb_strtolower(trim((string) $c->email)), mb_strtolower(trim((string) $c->email_secondary))], true))) {
+            $lines[] = 'דוא"ל חדש: '.$this->email;
+        }
+
+        $phone = self::normalizePhone($this->phone);
+        if ($phone && ! $known->contains(fn (Contact $c) => in_array($phone, [self::normalizePhone($c->phone), self::normalizePhone($c->phone_secondary)], true))) {
+            $lines[] = "טלפון חדש: {$this->phone}";
+        }
+
+        return $lines;
     }
 
     public static function trafficLightColorForStatusName(?string $statusName): string
@@ -264,6 +364,10 @@ class Lead extends Model
 
     private function convertLockedToCustomer(ActivityLogger $activityLogger, ?\DateTimeInterface $convertedAt): Customer
     {
+        if ($this->returning_customer_id) {
+            return $this->joinReturningCustomer($activityLogger);
+        }
+
         if ($this->customer()->exists()) {
             throw new RuntimeException('ליד זה כבר הומר ללקוחה — לא ניתן להמיר אותו ללקוחה פעם נוספת.');
         }
@@ -350,6 +454,51 @@ class Lead extends Model
         ]);
         $activityLogger->log('lead.converted', "ליד #{$this->id} הומר ללקוחה #{$customer->id}", [
             'lead_id' => $this->id, 'customer_id' => $customer->id, 'occurred_at' => $convertedAt,
+        ]);
+
+        return $customer;
+    }
+
+    /**
+     * A returning customer's lead joins its existing customer card
+     * (2026-11-30) instead of opening a new one: contacts added on the lead
+     * card move onto the customer, and the lead's own email/phone become a
+     * contact when no contact has them. Nothing else of the customer changes.
+     */
+    private function joinReturningCustomer(ActivityLogger $activityLogger): Customer
+    {
+        if (self::whereKey($this->id)->value('converted_at')) {
+            throw new RuntimeException('ליד זה כבר צורף לכרטיס הלקוחה.');
+        }
+
+        $customer = Customer::find($this->returning_customer_id);
+
+        if (! $customer) {
+            throw new RuntimeException('כרטיס הלקוחה של ליד זה לא נמצא.');
+        }
+
+        $added = $this->newDataForCustomer();
+        $newContacts = Contact::where('school_id', $this->school_id)->whereNull('customer_id')->get();
+        $newContacts->each(fn (Contact $contact) => $contact->update(['customer_id' => $customer->id]));
+
+        if (collect($added)->contains(fn (string $line) => ! str_starts_with($line, 'איש קשר'))) {
+            $email = collect($added)->contains(fn ($l) => str_starts_with($l, 'דוא"ל')) ? $this->email : null;
+            $phone = collect($added)->contains(fn ($l) => str_starts_with($l, 'טלפון')) ? $this->phone : null;
+
+            Contact::create([
+                'school_id' => $this->school_id,
+                'customer_id' => $customer->id,
+                'name' => '',
+                'email' => $email,
+                'phone' => $phone,
+                'is_primary' => false,
+            ]);
+        }
+
+        $this->update(['converted_at' => now()]);
+
+        $activityLogger->log('lead.converted', "ליד #{$this->id} צורף לכרטיס הלקוחה הקיימת #{$customer->id}".($added ? ' — נוספו: '.implode('; ', $added) : ''), [
+            'lead_id' => $this->id, 'customer_id' => $customer->id, 'school_id' => $this->school_id,
         ]);
 
         return $customer;
