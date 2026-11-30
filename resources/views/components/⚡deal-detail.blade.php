@@ -67,6 +67,8 @@ class extends Component
 
     public string $orderPurpose = '';
 
+    public bool $isPastDeal = false;
+
     public string $studentsCount = '';
 
     public string $paymentMethodId = '';
@@ -280,6 +282,7 @@ class extends Component
         $this->agreedAmount = (string) $this->deal->agreed_amount;
         $this->specialRequest = (string) $this->deal->special_request;
         $this->orderPurpose = (string) $this->deal->order_purpose;
+        $this->isPastDeal = (bool) $this->deal->is_past_deal;
         $this->studentsCount = (string) ($this->deal->students_count ?? '');
         $this->paymentMethodId = (string) ($this->deal->payment_method_id ?? '');
     }
@@ -298,6 +301,7 @@ class extends Component
             'agreedAmount' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'specialRequest' => ['nullable', 'string'],
             'orderPurpose' => ['nullable', 'string', 'max:2000'],
+            'isPastDeal' => ['boolean'],
             'paymentMethodId' => ['nullable', 'exists:payment_methods,id'],
             'studentsCount' => ['nullable', 'integer', 'min:0'],
         ], [], ['agreedAmount' => 'סכום מוסכם', 'studentsCount' => 'מספר תלמידות', 'orderPurpose' => 'מטרת ההזמנה']);
@@ -328,6 +332,7 @@ class extends Component
                 'agreed_amount' => $data['agreedAmount'],
                 'special_request' => $data['specialRequest'] ?: null,
                 'order_purpose' => trim((string) $data['orderPurpose']) ?: null,
+                'is_past_deal' => (bool) $data['isPastDeal'],
                 'students_count' => $data['studentsCount'] !== null && $data['studentsCount'] !== '' ? (int) $data['studentsCount'] : null,
                 'payment_method_id' => $data['paymentMethodId'] ?: null,
             ]);
@@ -340,6 +345,12 @@ class extends Component
         $activityLogger->log('deal.updated', "עודכנו פרטי עסקה #{$this->deal->id}", [
             'deal_id' => $this->deal->id, 'customer_id' => $this->deal->customer_id,
         ]);
+
+        // A past deal needs no collecting — its open collection task closes now, not at tonight's run.
+        if ($data['isPastDeal']) {
+            \App\Models\Task::where('task_type', 'collection')->where('status', \App\Models\Task::STATUS_OPEN)
+                ->where('deal_id', $this->deal->id)->get()->each->markDone();
+        }
 
         $this->deal->refresh()->load('paymentMethod', 'items.program', 'items.bundle');
         $this->syncFields();
@@ -1622,6 +1633,13 @@ class extends Component
                     <div class="full">
                         <label for="specialRequest">הערות</label>
                         <textarea id="specialRequest" wire:model="specialRequest" rows="3" placeholder="לא חובה — הערה חופשית"></textarea>
+                    </div>
+                    <div class="full">
+                        <label style="display:flex; align-items:center; gap:6px; font-weight:400">
+                            <input type="checkbox" wire:model="isPastDeal">
+                            עסקת עבר — לא דורשת טיפול
+                        </label>
+                        <div style="color: var(--color-text-secondary); font-size: var(--fs-caption); margin-top: 4px;">עסקת עבר לא מופיעה ב"משימות ופריטי טיפול" ולא נפתחות לה משימות גבייה. עסקאות מיבוא מסומנות כך מעצמן.</div>
                     </div>
                     <div class="full"><button type="submit" class="btn btn-primary">שמירת פרטי עסקה</button></div>
                 </form>

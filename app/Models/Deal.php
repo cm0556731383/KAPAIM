@@ -31,7 +31,7 @@ use RuntimeException;
 #[Fillable([
     'customer_id', 'program_id', 'bundle_id', 'status_id', 'agreed_amount', 'students_count',
     'program_price_snapshot', 'bundle_price_snapshot', 'class_tier', 'program_name_snapshot', 'bundle_name_snapshot',
-    'payment_method_id', 'special_request', 'order_purpose', 'purchased_at', 'completed_at', 'version',
+    'payment_method_id', 'special_request', 'order_purpose', 'is_past_deal', 'purchased_at', 'completed_at', 'version',
 ])]
 class Deal extends Model
 {
@@ -64,7 +64,18 @@ class Deal extends Model
             'bundle_price_snapshot' => 'decimal:2',
             'purchased_at' => 'datetime',
             'completed_at' => 'datetime',
+            'is_past_deal' => 'boolean',
         ];
+    }
+
+    /**
+     * Deals that still need handling — not past deals (2026-11-30: imported
+     * from before the system, or marked so on the deal card). A past deal
+     * gets no collection task and no "משימות ופריטי טיפול" item.
+     */
+    public function scopeNeedsHandling(\Illuminate\Database\Eloquent\Builder $query): void
+    {
+        $query->where('deals.is_past_deal', false);
     }
 
     public function customer(): BelongsTo

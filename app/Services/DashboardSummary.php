@@ -282,7 +282,7 @@ class DashboardSummary
             ->where('due_at', '<', Carbon::today())
             ->with('deal.customer.school')
             ->get()
-            ->filter(fn (Task $task) => $task->deal !== null)
+            ->filter(fn (Task $task) => $task->deal !== null && ! $task->deal->is_past_deal)
             ->map(fn (Task $task) => [
                 'label' => ($task->deal->customer->school?->name ?? '—').' — נשלחה חשבונית, ממתינה לתשלום',
                 'subtitle' => $task->deal->itemsLabel().' · משימת גבייה',
@@ -442,14 +442,16 @@ class DashboardSummary
             ->with('deal')
             ->get()
             ->map(fn (Task $task) => $task->deal)
-            ->filter()
+            ->filter(fn (?Deal $deal) => $deal && ! $deal->is_past_deal)
             ->unique('id')
             ->values();
     }
 
     private function paidDeals(): Builder
     {
+        // Past deals (imported from before the system) need no handling.
         return Deal::whereHas('status', fn (Builder $q) => $q->where('name', Deal::PAID_STATUS_NAME))
+            ->needsHandling()
             ->with(['customer.school', 'documents']);
     }
 

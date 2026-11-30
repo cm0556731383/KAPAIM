@@ -720,6 +720,8 @@ class DocumentsEngineTest extends TestCase
         $deal = $covered('deal.');
         $dealColumns = array_diff(\Illuminate\Support\Facades\Schema::getColumnListing('deals'), [
             'id', 'customer_id', 'version', 'created_at', 'updated_at',
+            // Internal: whether the deal still needs handling (2026-11-30) — nothing for a document.
+            'is_past_deal',
             // The sold items and their prices — deal.items / deal.program_name / deal.list_price.
             'program_id', 'bundle_id', 'program_price_snapshot', 'bundle_price_snapshot', 'program_name_snapshot', 'bundle_name_snapshot',
         ]);

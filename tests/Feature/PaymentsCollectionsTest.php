@@ -708,6 +708,50 @@ class PaymentsCollectionsTest extends TestCase
         $this->assertSame(1, Task::where('task_type', 'collection')->where('deal_id', $deal->id)->where('status', 'open')->count());
     }
 
+    /** 2026-11-30: a past deal (imported, or marked so) gets no collection task and its open one closes. */
+    public function test_a_past_deal_gets_no_collection_task_and_its_open_one_closes(): void
+    {
+        $deal = $this->invoiceSentDeal();
+        $this->travel(25)->hours();
+        $this->artisan('collections:process');
+        $task = Task::where('task_type', 'collection')->where('deal_id', $deal->id)->where('status', 'open')->firstOrFail();
+
+        $deal->update(['is_past_deal' => true]);
+        $this->artisan('collections:process');
+        $this->assertSame('done', $task->fresh()->status);
+
+        $this->travel(8)->days();
+        $this->artisan('collections:process');
+        $this->assertSame(0, Task::where('task_type', 'collection')->where('deal_id', $deal->id)->where('status', 'open')->count());
+
+        $paid = $this->createDeal();
+        $paid->update([
+            'status_id' => StatusDefinition::firstOrCreate(['scope' => 'deal', 'name' => Deal::PAID_STATUS_NAME], ['is_active' => true])->id,
+        ]);
+        $label = $paid->customer->school->name.' — עסקה הושלמה, טרם נשלחו חומרים';
+        $summary = app(\App\Services\DashboardSummary::class);
+        $this->assertTrue($summary->attentionItems($this->owner)->pluck('label')->contains($label));
+
+        $paid->update(['is_past_deal' => true]);
+        $this->assertFalse($summary->attentionItems($this->owner)->pluck('label')->contains($label));
+    }
+
+    public function test_marking_a_deal_past_on_its_card_closes_its_collection_task(): void
+    {
+        $deal = $this->invoiceSentDeal();
+        $this->travel(25)->hours();
+        $this->artisan('collections:process');
+
+        \Livewire\Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal->fresh()])
+            ->assertSet('isPastDeal', false)
+            ->set('isPastDeal', true)
+            ->call('saveDetails')
+            ->assertHasNoErrors();
+
+        $this->assertTrue($deal->fresh()->is_past_deal);
+        $this->assertSame(0, Task::where('task_type', 'collection')->where('deal_id', $deal->id)->where('status', 'open')->count());
+    }
+
     public function test_collection_task_recurs_weekly_while_the_deal_stays_unpaid(): void
     {
         $deal = $this->invoiceSentDeal();

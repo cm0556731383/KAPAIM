@@ -437,6 +437,7 @@ class DealImportTest extends TestCase
         $deal = $this->orot->deals()->sole();
         $this->assertSame('לשלוח חוברות', $deal->special_request);
         $this->assertSame('קיטנת חנוכה', $deal->order_purpose);
+        $this->assertTrue($deal->is_past_deal, 'An imported deal is from before the system — no handling items for it.');
     }
 
     public function test_payment_columns_are_checked(): void

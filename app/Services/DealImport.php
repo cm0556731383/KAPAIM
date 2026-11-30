@@ -715,9 +715,11 @@ class DealImport
                     $deal->update(['students_count' => $data['students_count']]);
                 }
 
-                if (($data['order_purpose'] ?? null) !== null) {
-                    $deal->update(['order_purpose' => $data['order_purpose']]);
-                }
+                // A deal from before the system: no collection task or handling item for it.
+                $deal->update(array_filter([
+                    'order_purpose' => $data['order_purpose'] ?? null,
+                    'is_past_deal' => true,
+                ], fn ($value) => $value !== null));
 
                 // Documents made outside the system — on the document's date, else the purchase date.
                 try {

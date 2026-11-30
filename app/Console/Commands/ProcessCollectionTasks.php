@@ -30,6 +30,8 @@ use Illuminate\Console\Command;
  *    of never editing a business record's history after the fact).
  *  - Once a deal reaches "שולמה", any open collection task for it is closed
  *    out here — no stale open collection tasks are left lying around.
+ *  - A past deal (Deal::is_past_deal, 2026-11-30) gets no collection task,
+ *    and any open one it has is closed.
  */
 class ProcessCollectionTasks extends Command
 {
@@ -55,8 +57,8 @@ class ProcessCollectionTasks extends Command
             ->where('status', Task::STATUS_OPEN)
             ->with('deal.status')
             ->get()
-            // Paid — or what's left is covered by checks already received.
-            ->filter(fn (Task $task) => ($paidStatusId && $task->deal?->status_id === $paidStatusId) || ($task->deal && $task->deal->uncoveredBalance() <= 0))
+            // Paid — or what's left is covered by checks already received — or a past deal.
+            ->filter(fn (Task $task) => ($paidStatusId && $task->deal?->status_id === $paidStatusId) || ($task->deal && ($task->deal->is_past_deal || $task->deal->uncoveredBalance() <= 0)))
             ->each(fn (Task $task) => $task->markDone());
     }
 
@@ -69,6 +71,7 @@ class ProcessCollectionTasks extends Command
         }
 
         Deal::where('status_id', $invoiceSentStatus->id)
+            ->needsHandling()
             ->with(['customer.lead', 'payments', 'status'])
             ->get()
             // Checks already received cover their part (Deal::uncoveredBalance()).
