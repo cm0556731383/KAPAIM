@@ -363,24 +363,25 @@ class extends Component
                 <div class="full"><button type="submit" class="btn btn-primary">+ ליד חדש</button></div>
             </form>
         </x-modal>
-
-        <x-modal name="returning-customer" title="לקוחה קיימת">
-            @if ($this->returningCustomer)
-                <p style="margin-top:0">
-                    <strong>{{ $this->returningCustomer->school?->name }}</strong> כבר לקוחה במערכת ({{ $this->returningCustomer->deals_count }} עסקאות).
-                    האם מדובר בתהליך רכישה של תוכנית חדשה ללקוחה קיימת?
-                </p>
-                <p>
-                    אם כן, ייפתח כרטיס ליד חדש למעקב. הנתונים יצטרפו לכרטיס הלקוחה רק אחרי אישור הצעת המחיר או המרה ידנית.
-                </p>
-                <div style="display:flex; gap:var(--sp-sm); flex-wrap:wrap">
-                    <button type="button" class="btn btn-primary" wire:click="confirmReturningCustomer">כן, לפתוח ליד למעקב</button>
-                    <button type="button" class="btn btn-ghost" wire:click="declineReturningCustomer">לא, רק לרשום פנייה חוזרת</button>
-                    <a href="{{ route('customer-detail', $this->returningCustomer) }}" class="btn btn-ghost">לכרטיס הלקוחה</a>
-                </div>
-            @endif
-        </x-modal>
     </div>
+
+    {{-- Outside the topbar: a third item there pushed the "+ ליד חדש" button to the middle. --}}
+    <x-modal name="returning-customer" title="לקוחה קיימת">
+        @if ($this->returningCustomer)
+            <p style="margin-top:0">
+                <strong>{{ $this->returningCustomer->school?->name }}</strong> כבר לקוחה במערכת ({{ $this->returningCustomer->deals_count }} עסקאות).
+                האם מדובר בתהליך רכישה של תוכנית חדשה ללקוחה קיימת?
+            </p>
+            <p>
+                אם כן, ייפתח כרטיס ליד חדש למעקב. הנתונים יצטרפו לכרטיס הלקוחה רק אחרי אישור הצעת המחיר או המרה ידנית.
+            </p>
+            <div style="display:flex; gap:var(--sp-sm); flex-wrap:wrap">
+                <button type="button" class="btn btn-primary" wire:click="confirmReturningCustomer">כן, לפתוח ליד למעקב</button>
+                <button type="button" class="btn btn-ghost" wire:click="declineReturningCustomer">לא, רק לרשום פנייה חוזרת</button>
+                <a href="{{ route('customer-detail', $this->returningCustomer) }}" class="btn btn-ghost">לכרטיס הלקוחה</a>
+            </div>
+        @endif
+    </x-modal>
 
 
     {{-- ===== סינון ===== --}}
