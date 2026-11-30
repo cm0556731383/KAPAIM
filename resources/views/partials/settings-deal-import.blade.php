@@ -111,6 +111,7 @@
                                                 @if ($row['data']['class_tier'])<div>{{ $tierLabels[$row['data']['class_tier']] }}</div>@endif
                                                 @if ($row['data']['students_count'] !== null)<div>{{ $row['data']['students_count'] }} תלמידות</div>@endif
                                                 @if ($row['data']['payment_method'])<div>{{ $row['data']['payment_method'] }}</div>@endif
+                                                @if ($row['data']['order_purpose'] ?? null)<div>מטרה: {{ \Illuminate\Support\Str::limit($row['data']['order_purpose'], 60) }}</div>@endif
                                                 @if ($row['data']['special_request'])<div>{{ \Illuminate\Support\Str::limit($row['data']['special_request'], 60) }}</div>@endif
                                                 @foreach ($row['data']['documents'] ?? [] as $document)
                                                     <div><span class="badge badge-neutral">{{ \App\Models\Document::TYPE_LABELS[$document['type']] }}: {{ \App\Models\Document::externalStates($document['type'])[$document['state']] }}{{ $document['date'] ? ' '.\Carbon\Carbon::parse($document['date'])->format('d/m/Y') : '' }}</span></div>
@@ -185,7 +186,7 @@
                                                                 <option value="{{ $label }}">{{ $label }}</option>
                                                             @endforeach
                                                         </select>
-                                                    @elseif ($key === 'special_request')
+                                                    @elseif ($key === 'special_request' || $key === 'order_purpose')
                                                         <textarea class="import-fix-input" rows="2" wire:model="{{ $model }}" @disabled(! $canImport)></textarea>
                                                     @else
                                                         <input type="text" class="import-fix-input" wire:model="{{ $model }}" dir="ltr"

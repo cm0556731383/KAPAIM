@@ -268,6 +268,7 @@ erDiagram
         string bundle_name_snapshot
         string payment_method_id FK
         text special_request
+        text order_purpose
         datetime purchased_at
         datetime completed_at
         datetime created_at

@@ -72,7 +72,8 @@ class DealImport
         $columns += [
             'students_count' => ['מספר תלמידות', false, 'מספר שלם, 0 ומעלה.'],
             'payment_method' => ['אמצעי תשלום מתוכנן', false, 'בחירה מהרשימה (אמצעי התשלום שבהגדרות).'],
-            'special_request' => ['בקשת התאמה מיוחדת', false, ''],
+            'order_purpose' => ['מטרת ההזמנה', false, 'מלל חופשי, לא חובה.'],
+            'special_request' => ['הערות', false, 'מלל חופשי, לא חובה.'],
         ];
 
         // Documents made before the system / outside it (Document::recordExternal(), 2026-11-25).
@@ -137,7 +138,7 @@ class DealImport
             $sheet->setCellValue("{$letter}1", $required ? "{$header} *" : $header);
             $sheet->getColumnDimension($letter)->setWidth(match (true) {
                 $key === 'customer', str_starts_with($key, 'item') => 34,
-                $key === 'special_request' => 40,
+                $key === 'special_request', $key === 'order_purpose' => 40,
                 default => max(14, mb_strlen($header) + 4),
             });
 
@@ -583,6 +584,7 @@ class DealImport
                 'payment_method_id' => $method?->id,
                 'payment_method' => $method?->name,
                 'special_request' => $v['special_request'] === '' ? null : $v['special_request'],
+                'order_purpose' => ($v['order_purpose'] ?? '') === '' ? null : $v['order_purpose'],
                 'documents' => $documents,
                 'invoice_number' => $v['invoice_number'] === '' ? null : $v['invoice_number'],
                 'payments' => $payments,
@@ -713,6 +715,10 @@ class DealImport
                     $deal->update(['students_count' => $data['students_count']]);
                 }
 
+                if (($data['order_purpose'] ?? null) !== null) {
+                    $deal->update(['order_purpose' => $data['order_purpose']]);
+                }
+
                 // Documents made outside the system — on the document's date, else the purchase date.
                 try {
                     foreach ($data['documents'] ?? [] as $document) {
@@ -808,7 +814,7 @@ class DealImport
 
     /** Headings of earlier templates, still read so files filled in from them import as before. */
     private const OLD_HEADERS = [
-        'special_request' => 'בקשה מיוחדת / הערות',
+        'special_request' => ['בקשה מיוחדת / הערות', 'בקשת התאמה מיוחדת'],
         'pay1_receipt' => 'תשלום 1 — מספר קבלה', 'pay2_receipt' => 'תשלום 2 — מספר קבלה', 'pay3_receipt' => 'תשלום 3 — מספר קבלה',
         'pay4_receipt' => 'תשלום 4 — מספר קבלה', 'pay5_receipt' => 'תשלום 5 — מספר קבלה', 'pay6_receipt' => 'תשלום 6 — מספר קבלה',
     ];
@@ -822,7 +828,7 @@ class DealImport
             $header = self::normalizeHeader((string) $sheet->getCell([$i, 1])->getValue());
 
             foreach (self::columns() as $key => [$label]) {
-                if ($header === self::normalizeHeader($label) || $header === (self::OLD_HEADERS[$key] ?? null)) {
+                if ($header === self::normalizeHeader($label) || in_array($header, (array) (self::OLD_HEADERS[$key] ?? []), true)) {
                     $columnOf[$key] ??= $i;
                 }
             }
@@ -849,7 +855,7 @@ class DealImport
             $value = floor($value) === $value ? number_format($value, 0, '', '') : (string) round($value, 2);
         }
 
-        $value = CustomerImport::clean(preg_replace('/\s*\R\s*/u', $key === 'special_request' ? "\n" : ' ', (string) $value) ?? (string) $value);
+        $value = CustomerImport::clean(preg_replace('/\s*\R\s*/u', in_array($key, ['special_request', 'order_purpose'], true) ? "\n" : ' ', (string) $value) ?? (string) $value);
 
         if (in_array($key, self::amountKeys(), true)) {
             $value = trim(str_replace(['₪', 'ש"ח', 'ש״ח', ',', ' '], '', $value));

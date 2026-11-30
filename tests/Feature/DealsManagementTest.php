@@ -322,6 +322,21 @@ class DealsManagementTest extends TestCase
         $this->assertSame(32, Deal::where('customer_id', $customer->id)->firstOrFail()->students_count);
     }
 
+    public function test_order_purpose_can_be_entered_when_creating_a_deal(): void
+    {
+        $customer = $this->createCustomer();
+        $program = $this->createProgram(name: 'תוכנית עם מטרת הזמנה');
+
+        Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $customer])
+            ->set('activeTab', 'deals')
+            ->set('dealItem', "program:{$program->id}")
+            ->set('dealOrderPurpose', 'קיטנת חנוכה')
+            ->call('createDeal')
+            ->assertHasNoErrors();
+
+        $this->assertSame('קיטנת חנוכה', Deal::where('customer_id', $customer->id)->firstOrFail()->order_purpose);
+    }
+
     public function test_students_count_can_be_edited_on_the_deal_card(): void
     {
         $deal = $this->createDeal();
@@ -335,6 +350,28 @@ class DealsManagementTest extends TestCase
             ->assertHasErrors(['studentsCount']);
 
         $this->assertSame(28, $deal->fresh()->students_count);
+    }
+
+    /** 2026-11-30: optional free-text purpose of the order on every deal. */
+    public function test_order_purpose_is_optional_and_can_be_edited_on_the_deal_card(): void
+    {
+        $deal = $this->createDeal();
+
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
+            ->assertSee('מטרת ההזמנה')
+            ->set('orderPurpose', 'קיטנת חנוכה')
+            ->call('saveDetails')
+            ->assertHasNoErrors();
+
+        $this->assertSame('קיטנת חנוכה', $deal->fresh()->order_purpose);
+
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal->fresh()])
+            ->assertSet('orderPurpose', 'קיטנת חנוכה')
+            ->set('orderPurpose', '   ')
+            ->call('saveDetails')
+            ->assertHasNoErrors();
+
+        $this->assertNull($deal->fresh()->order_purpose);
     }
 
     public function test_optional_payment_method_can_be_set_on_a_deal(): void

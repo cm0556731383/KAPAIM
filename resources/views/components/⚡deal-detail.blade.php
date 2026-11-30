@@ -65,6 +65,8 @@ class extends Component
 
     public string $specialRequest = '';
 
+    public string $orderPurpose = '';
+
     public string $studentsCount = '';
 
     public string $paymentMethodId = '';
@@ -277,6 +279,7 @@ class extends Component
         $this->selectedStatusId = (string) $this->deal->status_id;
         $this->agreedAmount = (string) $this->deal->agreed_amount;
         $this->specialRequest = (string) $this->deal->special_request;
+        $this->orderPurpose = (string) $this->deal->order_purpose;
         $this->studentsCount = (string) ($this->deal->students_count ?? '');
         $this->paymentMethodId = (string) ($this->deal->payment_method_id ?? '');
     }
@@ -294,9 +297,10 @@ class extends Component
         $data = $this->validate([
             'agreedAmount' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'specialRequest' => ['nullable', 'string'],
+            'orderPurpose' => ['nullable', 'string', 'max:2000'],
             'paymentMethodId' => ['nullable', 'exists:payment_methods,id'],
             'studentsCount' => ['nullable', 'integer', 'min:0'],
-        ], [], ['agreedAmount' => 'סכום מוסכם', 'studentsCount' => 'מספר תלמידות']);
+        ], [], ['agreedAmount' => 'סכום מוסכם', 'studentsCount' => 'מספר תלמידות', 'orderPurpose' => 'מטרת ההזמנה']);
 
         $lockReason = $this->deal->amountLockReason();
 
@@ -323,6 +327,7 @@ class extends Component
             $this->deal->updateDetailsWithLock($this->loadedVersion, [
                 'agreed_amount' => $data['agreedAmount'],
                 'special_request' => $data['specialRequest'] ?: null,
+                'order_purpose' => trim((string) $data['orderPurpose']) ?: null,
                 'students_count' => $data['studentsCount'] !== null && $data['studentsCount'] !== '' ? (int) $data['studentsCount'] : null,
                 'payment_method_id' => $data['paymentMethodId'] ?: null,
             ]);
@@ -1583,7 +1588,7 @@ class extends Component
                 @endif
             </div>
 
-            {{-- ===== פרטי עסקה: סכום, אמצעי תשלום, מספר תלמידות, בקשה מיוחדת ===== --}}
+            {{-- ===== פרטי עסקה: סכום, אמצעי תשלום, מספר תלמידות, מטרת ההזמנה, הערות ===== --}}
             <div class="card">
                 <h3>פרטי עסקה</h3>
                 <form wire:submit="saveDetails" class="form-grid">
@@ -1610,8 +1615,13 @@ class extends Component
                         @error('studentsCount') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                     </div>
                     <div class="full">
-                        <label for="specialRequest">בקשת התאמה מיוחדת</label>
-                        <textarea id="specialRequest" wire:model="specialRequest" rows="3" placeholder="הערה חופשית — ללא סטטוס או תהליך נפרד"></textarea>
+                        <label for="orderPurpose">מטרת ההזמנה</label>
+                        <textarea id="orderPurpose" wire:model="orderPurpose" rows="2" placeholder="לא חובה — למשל: קיטנת חנוכה"></textarea>
+                        @error('orderPurpose') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                    </div>
+                    <div class="full">
+                        <label for="specialRequest">הערות</label>
+                        <textarea id="specialRequest" wire:model="specialRequest" rows="3" placeholder="לא חובה — הערה חופשית"></textarea>
                     </div>
                     <div class="full"><button type="submit" class="btn btn-primary">שמירת פרטי עסקה</button></div>
                 </form>

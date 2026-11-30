@@ -404,7 +404,7 @@ class DealImportTest extends TestCase
         $old = UploadedFile::fake()->createWithContent('deals.xlsx', file_get_contents($path));
         unlink($path);
 
-        $this->assertSame('בקשת התאמה מיוחדת', DealImport::columns()['special_request'][0]);
+        $this->assertSame('הערות', DealImport::columns()['special_request'][0]);
         $this->assertSame('תשלום 1 — אסמכתא (מספר קבלה)', DealImport::columns()['pay1_receipt'][0]);
 
         $this->screen()->set('dealFile', $old)->call('checkDealImport')->assertSet('dealCheck.invalid', [])->call('runDealImport')->assertSee('נוספו 1 עסקאות');
@@ -412,6 +412,31 @@ class DealImportTest extends TestCase
         $deal = $this->orot->deals()->sole();
         $this->assertSame('לשלוח חוברות', $deal->special_request);
         $this->assertSame('R-7', $deal->payments()->sole()->receipt->external_number);
+    }
+
+    /** 2026-11-30: "בקשת התאמה מיוחדת" became "הערות", and the deal got an optional order purpose. */
+    public function test_notes_under_the_previous_heading_and_the_order_purpose_import(): void
+    {
+        Http::fake();
+        $file = $this->filledFile([[
+            'customer' => 'אורות', 'purchased_at' => '01/09/2026', 'item1' => 'תוכנית: מוגנות',
+            'special_request' => 'לשלוח חוברות', 'order_purpose' => 'קיטנת חנוכה',
+        ]]);
+
+        $book = IOFactory::load($file->getRealPath());
+        $sheet = $book->getSheet(0);
+        $keys = array_keys(DealImport::columns());
+        $sheet->setCellValue(Coordinate::stringFromColumnIndex(array_search('special_request', $keys, true) + 1).'1', 'בקשת התאמה מיוחדת');
+        $path = tempnam(sys_get_temp_dir(), 'deal').'.xlsx';
+        (new Xlsx($book))->save($path);
+        $old = UploadedFile::fake()->createWithContent('deals.xlsx', file_get_contents($path));
+        unlink($path);
+
+        $this->screen()->set('dealFile', $old)->call('checkDealImport')->assertSet('dealCheck.invalid', [])->call('runDealImport')->assertSee('נוספו 1 עסקאות');
+
+        $deal = $this->orot->deals()->sole();
+        $this->assertSame('לשלוח חוברות', $deal->special_request);
+        $this->assertSame('קיטנת חנוכה', $deal->order_purpose);
     }
 
     public function test_payment_columns_are_checked(): void

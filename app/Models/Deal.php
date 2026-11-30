@@ -31,7 +31,7 @@ use RuntimeException;
 #[Fillable([
     'customer_id', 'program_id', 'bundle_id', 'status_id', 'agreed_amount', 'students_count',
     'program_price_snapshot', 'bundle_price_snapshot', 'class_tier', 'program_name_snapshot', 'bundle_name_snapshot',
-    'payment_method_id', 'special_request', 'purchased_at', 'completed_at', 'version',
+    'payment_method_id', 'special_request', 'order_purpose', 'purchased_at', 'completed_at', 'version',
 ])]
 class Deal extends Model
 {

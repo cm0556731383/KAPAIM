@@ -134,6 +134,8 @@ class extends Component
 
     public string $dealSpecialRequest = '';
 
+    public string $dealOrderPurpose = '';
+
     public string $dealStudentsCount = '';
 
     public string $dealPaymentMethodId = '';
@@ -895,10 +897,11 @@ class extends Component
         $data = $this->validate([
             ...DealLines::rules('dealLines'),
             'dealSpecialRequest' => ['nullable', 'string'],
+            'dealOrderPurpose' => ['nullable', 'string', 'max:2000'],
             'dealPaymentMethodId' => ['nullable', 'exists:payment_methods,id'],
             'dealStudentsCount' => ['nullable', 'integer', 'min:0'],
             'dealClassTier' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(Program::CLASS_TIERS))],
-        ], [], DealLines::attributes('dealLines') + ['dealStudentsCount' => 'מספר תלמידות', 'dealClassTier' => 'מספר כיתות']);
+        ], [], DealLines::attributes('dealLines') + ['dealStudentsCount' => 'מספר תלמידות', 'dealClassTier' => 'מספר כיתות', 'dealOrderPurpose' => 'מטרת ההזמנה']);
 
         $items = DealLines::toItems($this->dealLines);
 
@@ -928,6 +931,10 @@ class extends Component
             $deal->update(['students_count' => (int) $data['dealStudentsCount']]);
         }
 
+        if (trim((string) $data['dealOrderPurpose']) !== '') {
+            $deal->update(['order_purpose' => trim((string) $data['dealOrderPurpose'])]);
+        }
+
         $itemName = $deal->itemsLabel();
         $discount = $deal->items->contains(fn ($item) => $item->program && Deal::hasSubscriberDiscount($this->customer, $item->program)
             && abs((float) $item->amount - Deal::defaultAgreedAmount($this->customer, $item->program, null, $deal->class_tier)) < 0.005)
@@ -936,7 +943,7 @@ class extends Component
             'deal_id' => $deal->id, 'customer_id' => $this->customer->id,
         ]);
 
-        $this->reset(['dealItem', 'dealLines', 'dealClassTier', 'dealDiscountNote', 'dealSpecialRequest', 'dealPaymentMethodId', 'dealStudentsCount']);
+        $this->reset(['dealItem', 'dealLines', 'dealClassTier', 'dealDiscountNote', 'dealSpecialRequest', 'dealOrderPurpose', 'dealPaymentMethodId', 'dealStudentsCount']);
         unset($this->deals);
 
         $this->redirect(route('deal-detail', $deal), navigate: false);
@@ -2229,8 +2236,12 @@ class extends Component
                             </select>
                         </div>
                         <div class="full">
-                            <label for="dealSpecialRequest">בקשת התאמה מיוחדת</label>
-                            <textarea id="dealSpecialRequest" wire:model="dealSpecialRequest" rows="2"></textarea>
+                            <label for="dealOrderPurpose">מטרת ההזמנה</label>
+                            <textarea id="dealOrderPurpose" wire:model="dealOrderPurpose" rows="2" placeholder="לא חובה — למשל: קיטנת חנוכה"></textarea>
+                        </div>
+                        <div class="full">
+                            <label for="dealSpecialRequest">הערות</label>
+                            <textarea id="dealSpecialRequest" wire:model="dealSpecialRequest" rows="2" placeholder="לא חובה"></textarea>
                         </div>
                         <div class="full"><button type="submit" class="btn btn-primary">יצירת עסקה</button></div>
                     </form>
