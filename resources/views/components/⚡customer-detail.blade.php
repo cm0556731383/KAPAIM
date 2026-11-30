@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
 use App\Concerns\PreviewsEmails;
 use App\Models\ActivityLog;
@@ -63,6 +64,7 @@ class extends Component
 {
     use WithFileUploads;
     use PreviewsEmails;
+    use CleansEmails;
     use Notifies;
 
     public Customer $customer;
@@ -480,6 +482,8 @@ class extends Component
 
     public function saveSchool(ActivityLogger $activityLogger): void
     {
+        $this->cleanEmails('schoolEmail');
+
         $data = $this->validate([
             'schoolName' => ['required', 'string', 'max:255'],
             'schoolCity' => ['nullable', 'string', 'max:255'],
@@ -1539,6 +1543,8 @@ class extends Component
 
     private function validateContact(): array
     {
+        $this->cleanEmails('contactEmail', 'contactEmailSecondary');
+
         $data = $this->validate([
             'contactName' => ['required', 'string', 'max:255'],
             'contactRole' => ['nullable', 'string', 'max:255'],

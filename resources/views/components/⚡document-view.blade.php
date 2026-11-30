@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
 use App\Concerns\PreviewsEmails;
 use App\Models\Contact;
@@ -32,6 +33,7 @@ new
 #[Layout('layouts.app', ['title' => 'מסמך — כפיים'])]
 class extends Component
 {
+    use CleansEmails;
     use Notifies;
     use PreviewsEmails;
 
@@ -163,6 +165,8 @@ class extends Component
 
     public function addRecipient(): void
     {
+        $this->cleanEmails('newRecipientEmail');
+
         $data = $this->validate([
             'newRecipientName' => ['required', 'string', 'max:255'],
             'newRecipientEmail' => ['nullable', 'email', 'max:255'],

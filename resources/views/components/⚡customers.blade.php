@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
 use App\Models\Customer;
 use App\Models\Deal;
@@ -27,6 +28,7 @@ new
 #[Layout('layouts.app', ['title' => 'לקוחות — כפיים'])]
 class extends Component
 {
+    use CleansEmails;
     use Notifies;
 
     // ===== סינון ===== (city/program/status take several values — nothing ticked means all)
@@ -141,6 +143,8 @@ class extends Component
     /** The form, validated and shaped like an import row (CustomerImport::normalize()) — or null with the errors shown. */
     private function validatedCustomer(): ?array
     {
+        $this->cleanEmails('newSchoolEmail', ...array_map(fn ($i) => "newContacts.{$i}.email", array_keys($this->newContacts)));
+
         $rules = [
             'newSchoolName' => ['required', 'string', 'max:255'],
             'newCity' => ['nullable', 'string', 'max:255'],

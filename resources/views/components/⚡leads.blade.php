@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
 use App\Models\Bundle;
 use App\Models\Lead;
@@ -16,6 +17,7 @@ new
 #[Layout('layouts.app', ['title' => 'לידים — כפיים'])]
 class extends Component
 {
+    use CleansEmails;
     use Notifies;
 
     // ===== סינון ===== (each filter takes several values — nothing ticked means all)
@@ -66,6 +68,8 @@ class extends Component
     {
         $this->leadError = null;
         $this->duplicateWarning = null;
+
+        $this->cleanEmails('newEmail');
 
         $data = $this->validate([
             'newEmail' => ['required', 'email', 'max:255'],

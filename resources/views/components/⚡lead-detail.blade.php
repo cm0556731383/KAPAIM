@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
 use App\Models\Bundle;
 use App\Models\Contact;
@@ -25,6 +26,7 @@ new
 #[Layout('layouts.app', ['title' => 'כרטיס ליד — כפיים'])]
 class extends Component
 {
+    use CleansEmails;
     use Notifies;
 
     public Lead $lead;
@@ -305,6 +307,8 @@ class extends Component
     public function saveSchool(ActivityLogger $activityLogger): void
     {
         $this->duplicateWarning = null;
+
+        $this->cleanEmails('schoolEmail');
 
         $data = $this->validate([
             'schoolName' => ['required', 'string', 'max:255'],
@@ -608,6 +612,8 @@ class extends Component
 
     private function validateContact(): array
     {
+        $this->cleanEmails('contactEmail', 'contactEmailSecondary');
+
         $data = $this->validate([
             'contactName' => ['required', 'string', 'max:255'],
             'contactRole' => ['nullable', 'string', 'max:255'],

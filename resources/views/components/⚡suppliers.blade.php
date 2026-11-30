@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
 use App\Models\Supplier;
 use App\Services\ActivityLogger;
@@ -18,6 +19,7 @@ new
 #[Layout('layouts.app', ['title' => 'ספקים — כפיים'])]
 class extends Component
 {
+    use CleansEmails;
     use Notifies;
 
     /** Set while editing an existing supplier; null while creating a new one. */
@@ -37,6 +39,8 @@ class extends Component
 
     public function saveSupplier(ActivityLogger $activityLogger, bool $duplicateConfirmed = false): void
     {
+        $this->cleanEmails('email');
+
         $data = $this->validate([
             'name' => ['required', 'string', 'max:255'],
             'companyNumber' => ['nullable', 'string', 'max:255'],

@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
 use App\Models\Role;
 use App\Models\User;
@@ -14,6 +15,7 @@ new
 #[Layout('layouts.app', ['title' => 'משתמשות והרשאות — כפיים'])]
 class extends Component
 {
+    use CleansEmails;
     use Notifies;
 
     public string $name = '';
@@ -55,6 +57,8 @@ class extends Component
      */
     public function addUser(ActivityLogger $activityLogger): void
     {
+        $this->cleanEmails('email', 'personalEmail');
+
         $data = $this->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'unique:users,email'],
@@ -109,6 +113,8 @@ class extends Component
     {
         $this->userError = null;
         $user = User::findOrFail($this->editingUserId);
+
+        $this->cleanEmails('editEmail', 'editPersonalEmail');
 
         $data = $this->validate([
             'editName' => ['required', 'string', 'max:255'],

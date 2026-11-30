@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
 use App\Concerns\PreviewsEmails;
 use App\Console\Commands\ProcessMaterialReminders;
@@ -24,6 +25,7 @@ new
 #[Layout('layouts.app', ['title' => 'הגדרות מערכת — כפיים'])]
 class extends Component
 {
+    use CleansEmails;
     use Notifies;
     use PreviewsEmails;
     use WithFileUploads;
@@ -938,6 +940,8 @@ class extends Component
             ],
         };
 
+        $this->cleanEmails('editForm.email');
+
         $data = $this->validate($rules, [], [
             'editForm.name' => 'שם', 'editForm.type' => 'סוג',
             'editForm.classification' => 'סיווג', 'editForm.company_number' => 'ח.פ / ע.מ', 'editForm.email' => 'אימייל',
@@ -1033,6 +1037,8 @@ class extends Component
 
     public function addBusinessEntity(ActivityLogger $activityLogger): void
     {
+        $this->cleanEmails('businessEntityEmail');
+
         $data = $this->validate([
             'businessEntityName' => ['required', 'string', 'max:255'],
             'businessEntityClassification' => ['required', 'in:עוסק פטור,עוסק מורשה,חברה בעמ'],

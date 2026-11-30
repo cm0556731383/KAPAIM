@@ -1,5 +1,6 @@
 <?php
 
+use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
 use App\Concerns\PreviewsEmails;
 use App\Models\BusinessEntity;
@@ -45,6 +46,7 @@ new
 #[Layout('layouts.app', ['title' => 'כרטיס עסקה — כפיים'])]
 class extends Component
 {
+    use CleansEmails;
     use Notifies;
     use PreviewsEmails;
     use WithFileUploads;
@@ -1229,6 +1231,8 @@ class extends Component
     {
         $this->paymentError = null;
 
+        $this->cleanEmails('linkEmail');
+
         $data = $this->validate([
             'linkAmount' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'linkEmail' => ['required', 'email'],
@@ -1266,6 +1270,8 @@ class extends Component
     /** The payment-link email exactly as it would go out — the link itself is only created on send. */
     public function previewPaymentLinkEmail(): void
     {
+        $this->cleanEmails('linkEmail');
+
         $data = $this->validate([
             'linkAmount' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
             'linkEmail' => ['required', 'email'],

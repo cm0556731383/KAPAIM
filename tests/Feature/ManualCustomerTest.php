@@ -95,6 +95,18 @@ class ManualCustomerTest extends TestCase
         $this->assertSame(['rachel@orot.test'], $this->joins());
     }
 
+    public function test_an_email_pasted_with_invisible_marks_or_spaces_is_cleaned_not_rejected(): void
+    {
+        $this->form()
+            ->set('newSchoolEmail', " office@orot.test\u{200F}")
+            ->set('newContacts.0.email', "\u{200E}rachel@orot.test ")
+            ->call('createCustomer')->assertHasNoErrors()->assertRedirect();
+
+        $customer = Customer::sole();
+        $this->assertSame('office@orot.test', $customer->school->email);
+        $this->assertTrue($customer->contacts()->where('email', 'rachel@orot.test')->exists());
+    }
+
     public function test_a_contact_already_in_smove_asks_for_approval_showing_its_smove_name(): void
     {
         $this->smoveAccount = [['id' => 900, 'email' => 'Rachel@Orot.test', 'firstName' => 'רחל', 'lastName' => 'כהן-לוי', 'canReceiveEmails' => true]];
