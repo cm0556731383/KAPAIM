@@ -674,7 +674,10 @@ class DocumentsEngineTest extends TestCase
     {
         $options = DocumentLinkedFields::pickerOptions();
 
-        $this->assertSame(DocumentLinkedFields::OPTIONS, $options);
+        $this->assertSame([], array_diff_key(DocumentLinkedFields::OPTIONS, $options));
+        $this->assertSame('אורך תוכנית 2', $options['program_2.duration']);
+        $this->assertSame('התוכניות במארז 1', $options['bundle_1.programs']);
+        $this->assertSame('general.today', array_key_last($options));
         $this->assertArrayHasKey('subscription.monthly_payment', $options);
         $this->assertArrayHasKey('customer_info.outstanding_balance', $options);
 
@@ -684,6 +687,45 @@ class DocumentsEngineTest extends TestCase
         $this->assertArrayHasKey('customer.school_invoice_name', $options);
         $this->assertArrayHasKey('customer.school_business_number', $options);
         $this->assertArrayHasKey('deal.agreed_amount', $options);
+    }
+
+    /**
+     * A field added to the customer card, the deal or the catalog must also be
+     * offered in the document templates (2026-11-30: several were missing).
+     * Columns here that aren't a template field are listed as exceptions.
+     */
+    public function test_every_card_deal_and_catalog_column_is_a_template_field(): void
+    {
+        $keys = array_keys(DocumentLinkedFields::pickerOptions());
+        $covered = fn (string $prefix) => collect($keys)
+            ->filter(fn ($key) => str_starts_with($key, $prefix))
+            ->map(fn ($key) => substr($key, strlen($prefix)));
+
+        $school = $covered('customer.school_');
+        foreach (array_diff((new \App\Models\School)->getFillable(), ['logo_path']) as $column) {
+            $this->assertTrue($school->contains($column),
+                "schools.{$column} has no document template field");
+        }
+
+        $program = $covered('program_1.');
+        foreach (array_diff((new \App\Models\Program)->getFillable(), ['price_3_4', 'price_5_6', 'is_active', 'contract_template_id']) as $column) {
+            $this->assertTrue($program->contains($column), "programs.{$column} has no document template field");
+        }
+
+        $bundle = $covered('bundle_1.');
+        foreach (array_diff((new \App\Models\Bundle)->getFillable(), ['price', 'price_3_4', 'price_5_6', 'is_active', 'is_subscription_type', 'contract_template_id']) as $column) {
+            $this->assertTrue($bundle->contains($column), "bundles.{$column} has no document template field");
+        }
+
+        $deal = $covered('deal.');
+        $dealColumns = array_diff(\Illuminate\Support\Facades\Schema::getColumnListing('deals'), [
+            'id', 'customer_id', 'version', 'created_at', 'updated_at',
+            // The sold items and their prices — deal.items / deal.program_name / deal.list_price.
+            'program_id', 'bundle_id', 'program_price_snapshot', 'bundle_price_snapshot', 'program_name_snapshot', 'bundle_name_snapshot',
+        ]);
+        foreach ($dealColumns as $column) {
+            $this->assertTrue($deal->contains(preg_replace('/_id$/', '', $column)), "deals.{$column} has no document template field");
+        }
     }
 
     /**

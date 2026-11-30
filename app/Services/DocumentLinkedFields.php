@@ -27,6 +27,9 @@ class DocumentLinkedFields
         'customer.school_business_number' => 'ח.פ. (לקוחה)',
         'customer.school_syllable' => 'הברה (לקוחה)',
         'customer.school_classes_per_grade' => 'מספר כיתות בשנתון (לקוחה)',
+        'customer.school_ownership_name' => 'שם הבעלות (לקוחה)',
+        'customer.school_gefen_budget' => 'תקציב גפן (לקוחה)',
+        'customer.school_content_format' => 'וידאו או שקופיות (לקוחה)',
         'customer.school_notes' => 'הערות (לקוחה)',
         'customer_info.since' => 'לקוחה מאז',
         'customer_info.status' => 'סטטוס הלקוחה',
@@ -56,6 +59,7 @@ class DocumentLinkedFields
         'deal.purchased_at' => 'תאריך פתיחת העסקה',
         'deal.status' => 'סטטוס העסקה',
         'deal.payment_method' => 'אמצעי תשלום',
+        'deal.business_entity' => 'עוסק',
         'deal.special_request' => 'הערות לעסקה',
         'deal.order_purpose' => 'מטרת ההזמנה',
         'deal.total_paid' => 'סכום ששולם בעסקה',
@@ -79,6 +83,38 @@ class DocumentLinkedFields
         'general' => 'כללי',
     ];
 
+    /**
+     * The catalog fields of each program / bundle sold in the deal, numbered
+     * by position (2026-11-30): program_<N>.<field> / bundle_<N>.<field>,
+     * e.g. program_2.duration = "אורך תוכנית 2". Programs are counted in the
+     * deal's line order, a bundle line counting each program it gives
+     * (dealPrograms()). Read-only — nothing is written back to the catalog.
+     */
+    public const PROGRAM_SLOTS = 6;
+
+    public const BUNDLE_SLOTS = 3;
+
+    /** program_<N>.<field> => label prefix ("אורך" → "אורך תוכנית 2"). */
+    public const PROGRAM_FIELDS = [
+        'name' => 'שם',
+        'description' => 'תיאור',
+        'program_type' => 'סוג',
+        'duration' => 'אורך',
+        'havara' => 'הברה',
+        'suitable_grades' => 'מתאים לכיתות',
+        'accompanying_files' => 'קבצים נלווים',
+        'is_premium' => 'פרימיום',
+        'price' => 'מחיר מחירון',
+    ];
+
+    /** bundle_<N>.<field> => label prefix. */
+    public const BUNDLE_FIELDS = [
+        'name' => 'שם',
+        'description' => 'תיאור',
+        'school_year' => 'שנת לימודים',
+        'programs' => 'התוכניות ב',
+    ];
+
     /** customer.* key => SCHOOL column. */
     private const SCHOOL_COLUMNS = [
         'customer.school_name' => 'name',
@@ -90,6 +126,7 @@ class DocumentLinkedFields
         'customer.school_business_number' => 'business_number',
         'customer.school_syllable' => 'syllable',
         'customer.school_classes_per_grade' => 'classes_per_grade',
+        'customer.school_ownership_name' => 'ownership_name',
         'customer.school_notes' => 'notes',
     ];
 
@@ -149,7 +186,13 @@ class DocumentLinkedFields
 
     public static function resolve(string $key, Deal $deal): ?string
     {
-        $deal->loadMissing('customer.school', 'customer.contacts', 'customer.status', 'customer.lead.source', 'customer.lead.assignedUser', 'status', 'paymentMethod', 'subscription');
+        $deal->loadMissing('customer.school', 'customer.contacts', 'customer.status', 'customer.lead.source', 'customer.lead.assignedUser', 'status', 'paymentMethod', 'businessEntity', 'subscription');
+
+        if (preg_match('/^(program|bundle)_(\d+)\.(\w+)$/', $key, $m)) {
+            return $m[1] === 'program'
+                ? self::programValue(self::dealPrograms($deal)->get((int) $m[2] - 1), $m[3], $deal)
+                : self::bundleValue(self::dealBundles($deal)->get((int) $m[2] - 1), $m[3]);
+        }
 
         if ($key === 'customer.school_invoice_name') {
             return self::invoiceName($deal);
@@ -172,6 +215,8 @@ class DocumentLinkedFields
             : ($deal->program_price_snapshot ?? $deal->bundle_price_snapshot);
 
         return match ($key) {
+            'customer.school_gefen_budget' => $customer?->school ? ($customer->school->gefen_budget ? 'כן' : 'לא') : null,
+            'customer.school_content_format' => \App\Models\School::CONTENT_FORMATS[$customer?->school?->content_format] ?? null,
             'customer_info.since' => $customer?->converted_at?->format('d/m/Y'),
             'customer_info.status' => $customer?->status?->name,
             'customer_info.lead_source' => $customer?->lead?->source?->name,
@@ -192,6 +237,7 @@ class DocumentLinkedFields
             'deal.purchased_at' => $deal->purchased_at?->format('d/m/Y'),
             'deal.status' => $deal->status?->name,
             'deal.payment_method' => $deal->paymentMethod?->name,
+            'deal.business_entity' => $deal->businessEntity?->name,
             'deal.special_request' => $deal->special_request,
             'deal.order_purpose' => $deal->order_purpose,
             'deal.total_paid' => self::money($deal->totalPaid()),
@@ -252,7 +298,103 @@ class DocumentLinkedFields
     /** Every option, for the template editor's grouped quick-insert picker (⚡document-templates.blade.php). */
     public static function pickerOptions(): array
     {
-        return self::OPTIONS;
+        $general = array_filter(self::OPTIONS, fn ($key) => str_starts_with($key, 'general.'), ARRAY_FILTER_USE_KEY);
+
+        // The catalog groups go after the deal/subscription ones, "כללי" last.
+        return array_diff_key(self::OPTIONS, $general) + self::catalogOptions() + $general;
+    }
+
+    /** "אורך תוכנית 1" … "התוכניות במארז 3" — see PROGRAM_SLOTS. */
+    public static function catalogOptions(): array
+    {
+        $options = [];
+
+        for ($n = 1; $n <= self::PROGRAM_SLOTS; $n++) {
+            foreach (self::PROGRAM_FIELDS as $field => $label) {
+                $options["program_{$n}.{$field}"] = "{$label} תוכנית {$n}";
+            }
+        }
+
+        for ($n = 1; $n <= self::BUNDLE_SLOTS; $n++) {
+            foreach (self::BUNDLE_FIELDS as $field => $label) {
+                $options["bundle_{$n}.{$field}"] = $field === 'programs' ? "{$label}מארז {$n}" : "{$label} מארז {$n}";
+            }
+        }
+
+        return $options;
+    }
+
+    /** A key's picker label, or null when it isn't one. */
+    public static function labelFor(string $key): ?string
+    {
+        return self::pickerOptions()[$key] ?? null;
+    }
+
+    /** Picker headings by key prefix, in display order. */
+    public static function groups(): array
+    {
+        $groups = self::GROUPS;
+        $general = array_pop($groups);
+
+        for ($n = 1; $n <= self::PROGRAM_SLOTS; $n++) {
+            $groups["program_{$n}"] = "תוכנית {$n}";
+        }
+
+        for ($n = 1; $n <= self::BUNDLE_SLOTS; $n++) {
+            $groups["bundle_{$n}"] = "מארז {$n}";
+        }
+
+        return $groups + ['general' => $general];
+    }
+
+    /**
+     * The programs the deal gives, in line order: a program line is one, a
+     * bundle line every program in it (Bundle::allPrograms()). Each program once.
+     *
+     * @return \Illuminate\Support\Collection<int, \App\Models\Program>
+     */
+    public static function dealPrograms(Deal $deal): \Illuminate\Support\Collection
+    {
+        $deal->loadMissing('items.program', 'items.bundle.programs', 'items.bundle.includedBundles.programs');
+
+        return $deal->items
+            ->flatMap(fn ($item) => $item->program ? [$item->program] : ($item->bundle?->allPrograms()->all() ?? []))
+            ->unique('id')
+            ->values();
+    }
+
+    /** @return \Illuminate\Support\Collection<int, \App\Models\Bundle> */
+    public static function dealBundles(Deal $deal): \Illuminate\Support\Collection
+    {
+        $deal->loadMissing('items.bundle.programs', 'items.bundle.includedBundles.programs');
+
+        return $deal->items->pluck('bundle')->filter()->unique('id')->values();
+    }
+
+    private static function programValue(?\App\Models\Program $program, string $field, Deal $deal): ?string
+    {
+        if (! $program || ! isset(self::PROGRAM_FIELDS[$field])) {
+            return null;
+        }
+
+        return match ($field) {
+            'is_premium' => $program->is_premium ? 'כן' : 'לא',
+            'price' => self::money($program->priceForClassTier($deal->class_tier)),
+            default => filled($program->{$field}) ? (string) $program->{$field} : null,
+        };
+    }
+
+    private static function bundleValue(?\App\Models\Bundle $bundle, string $field): ?string
+    {
+        if (! $bundle || ! isset(self::BUNDLE_FIELDS[$field])) {
+            return null;
+        }
+
+        return match ($field) {
+            'school_year' => $bundle->schoolYearLabel(),
+            'programs' => $bundle->allPrograms()->pluck('name')->implode(', ') ?: null,
+            default => filled($bundle->{$field}) ? (string) $bundle->{$field} : null,
+        };
     }
 
     private static function contactColumn(string $key): ?string

@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * Mirrors EmailTemplateField exactly. field_type is 'free_text' or 'linked'
- * (FR-4.10); linked_field is one of App\Services\DocumentLinkedFields::OPTIONS.
+ * (FR-4.10); linked_field is one of App\Services\DocumentLinkedFields::pickerOptions().
  */
 #[Fillable(['document_template_id', 'name', 'field_type', 'linked_field', 'is_required', 'sort_order'])]
 class DocumentTemplateField extends Model

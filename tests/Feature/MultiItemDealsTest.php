@@ -164,6 +164,55 @@ class MultiItemDealsTest extends TestCase
         $this->assertStringContainsString('2,000', $quote->rendered_content);
     }
 
+    /**
+     * 2026-11-30: every catalog field of each program in the deal, numbered —
+     * "אורך תוכנית 2" — a bundle line counting each program it gives.
+     */
+    public function test_document_fields_number_the_deals_programs_and_bundles(): void
+    {
+        $customer = $this->createCustomer();
+        $customer->school->update(['ownership_name' => 'רשת החינוך', 'gefen_budget' => true, 'content_format' => 'slides']);
+        $first = Program::create(['name' => 'אלול', 'price' => 1000, 'price_3_4' => 1500, 'is_active' => true,
+            'duration' => '8 מפגשים', 'suitable_grades' => 'ה-ו', 'program_type' => 'סדנה', 'is_premium' => true]);
+        [$b, $c] = [$this->createProgram('חשון', 500), $this->createProgram('כסלו', 600)];
+        $c->update(['duration' => '6 מפגשים']);
+        $bundle = Bundle::create(['name' => 'מארז חורף', 'description' => 'שתי תוכניות', 'price' => 1000, 'is_active' => true]);
+        $bundle->programs()->attach([$b->id, $c->id]);
+
+        $deal = Deal::createWithItems($customer, [['program' => $first], ['bundle' => $bundle]], classTier: '3-4');
+        $deal->forceFill(['business_entity_id' => $this->createBusinessEntity()->id])->save();
+        $deal = $deal->fresh();
+
+        $value = fn (string $key) => DocumentLinkedFields::resolve($key, $deal);
+
+        $this->assertSame('אלול', $value('program_1.name'));
+        $this->assertSame('8 מפגשים', $value('program_1.duration'));
+        $this->assertSame('ה-ו', $value('program_1.suitable_grades'));
+        $this->assertSame('סדנה', $value('program_1.program_type'));
+        $this->assertSame('כן', $value('program_1.is_premium'));
+        $this->assertSame('1,500', $value('program_1.price'));
+        $this->assertSame('חשון', $value('program_2.name'));
+        $this->assertNull($value('program_2.duration'));
+        $this->assertSame('לא', $value('program_2.is_premium'));
+        $this->assertSame('6 מפגשים', $value('program_3.duration'));
+        $this->assertNull($value('program_4.name'));
+        $this->assertSame('מארז חורף', $value('bundle_1.name'));
+        $this->assertSame('שתי תוכניות', $value('bundle_1.description'));
+        $this->assertSame('חשון, כסלו', $value('bundle_1.programs'));
+        $this->assertNull($value('bundle_2.name'));
+
+        $this->assertSame('רשת החינוך', $value('customer.school_ownership_name'));
+        $this->assertSame('כן', $value('customer.school_gefen_budget'));
+        $this->assertSame('שקופיות', $value('customer.school_content_format'));
+        $this->assertSame($deal->businessEntity->name, $value('deal.business_entity'));
+
+        // Through a real document too.
+        $template = $this->createTemplate('quote', [
+            ['name' => 'אורך תוכנית 3', 'field_type' => 'linked', 'linked_field' => 'program_3.duration'],
+        ]);
+        $this->assertStringContainsString('6 מפגשים', Document::generateFor($deal, $template)->rendered_content);
+    }
+
     public function test_the_default_contract_is_the_shared_one_else_the_standard_one(): void
     {
         $standard = DocumentTemplate::create(['document_type' => 'contract', 'name' => DocumentTemplate::STANDARD_CONTRACT_NAME, 'content' => 'x', 'is_active' => true]);

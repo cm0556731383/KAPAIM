@@ -146,7 +146,7 @@ class extends Component
 
             $field = DocumentTemplateField::create([
                 'document_template_id' => $this->editingTemplateId,
-                'name' => preg_replace('/\s*\([^)]*\)$/', '', DocumentLinkedFields::OPTIONS[$key]),
+                'name' => preg_replace('/\s*\([^)]*\)$/', '', DocumentLinkedFields::labelFor($key)),
                 'field_type' => 'linked',
                 'linked_field' => $key,
                 'is_required' => false,
@@ -253,7 +253,7 @@ class extends Component
                                 <label for="linkedFieldSearch">הוספת שדה מכרטיס הלקוחה או מהעסקה לתוך המלל</label>
                                 <input type="text" id="linkedFieldSearch" wire:model.live="linkedFieldSearch" placeholder="חיפוש: שם, כתובת, עיר, טלפון, דוא&quot;ל...">
                                 @forelse (collect($this->linkedFieldPickerOptions())->groupBy(fn ($label, $key) => strtok($key, '.'), preserveKeys: true) as $group => $options)
-                                <div style="font-size:var(--fs-small); font-weight:600; margin-top:10px">{{ \App\Services\DocumentLinkedFields::GROUPS[$group] ?? '' }}</div>
+                                <div style="font-size:var(--fs-small); font-weight:600; margin-top:10px">{{ \App\Services\DocumentLinkedFields::groups()[$group] ?? '' }}</div>
                                 <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px">
                                     @foreach ($options as $key => $label)
                                         <button
