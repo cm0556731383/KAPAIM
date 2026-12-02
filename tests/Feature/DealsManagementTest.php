@@ -352,6 +352,63 @@ class DealsManagementTest extends TestCase
         $this->assertSame(28, $deal->fresh()->students_count);
     }
 
+    /** 2026-12-02: ticked "מחיר לפי מספר תלמידות" — the amount is students × price per student. */
+    public function test_a_deal_can_be_priced_per_student(): void
+    {
+        $deal = $this->createDeal();
+
+        $card = Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
+            ->assertSee('מחיר לפי מספר תלמידות')
+            ->set('pricedPerStudent', true)
+            ->call('saveDetails')
+            ->assertHasErrors(['pricePerStudent', 'studentsCount'])
+            ->set('studentsCount', '30')
+            ->set('pricePerStudent', '45.5')
+            ->assertSet('agreedAmount', '1365')
+            ->call('saveDetails')
+            ->assertHasNoErrors();
+
+        $deal->refresh();
+        $this->assertEquals(1365, (float) $deal->agreed_amount);
+        $this->assertEquals(45.5, (float) $deal->price_per_student);
+        $this->assertEquals(1365, (float) $deal->items->first()->amount);
+
+        // Reopened, it stays priced per student; unticked, the amount stays and is fixed again.
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
+            ->assertSet('pricedPerStudent', true)
+            ->assertSet('pricePerStudent', '45.5')
+            ->set('pricedPerStudent', false)
+            ->call('saveDetails')
+            ->assertHasNoErrors();
+
+        $this->assertNull($deal->fresh()->price_per_student);
+        $this->assertEquals(1365, (float) $deal->fresh()->agreed_amount);
+    }
+
+    public function test_a_per_student_deal_follows_a_students_count_filled_in_a_document(): void
+    {
+        $deal = $this->createDeal();
+        $deal->update(['students_count' => 10, 'price_per_student' => 50, 'agreed_amount' => 500]);
+
+        \App\Services\DocumentLinkedFields::applyBack('deal.students_count', $deal, '12');
+
+        $this->assertSame(12, $deal->fresh()->students_count);
+        $this->assertEquals(600, (float) $deal->fresh()->agreed_amount);
+    }
+
+    /** The template field "מחיר העסקה" spells the per-student price out. */
+    public function test_the_deal_price_template_field_reads_per_student_or_total(): void
+    {
+        $deal = $this->createDeal();
+        $deal->update(['agreed_amount' => 1500]);
+
+        $this->assertSame('1,500 ש"ח', \App\Services\DocumentLinkedFields::resolve('deal.price', $deal->fresh()));
+
+        $deal->update(['students_count' => 30, 'price_per_student' => 50]);
+
+        $this->assertSame('50 ש"ח לתלמידה בהתאם למספר התלמידות, סה"כ 1,500 ש"ח', \App\Services\DocumentLinkedFields::resolve('deal.price', $deal->fresh()));
+    }
+
     /** 2026-11-30: optional free-text purpose of the order on every deal. */
     public function test_order_purpose_is_optional_and_can_be_edited_on_the_deal_card(): void
     {

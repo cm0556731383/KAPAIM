@@ -29,7 +29,7 @@ use RuntimeException;
  * optimistic locking on `version` (FR-8.19).
  */
 #[Fillable([
-    'customer_id', 'program_id', 'bundle_id', 'status_id', 'agreed_amount', 'students_count',
+    'customer_id', 'program_id', 'bundle_id', 'status_id', 'agreed_amount', 'students_count', 'price_per_student',
     'program_price_snapshot', 'bundle_price_snapshot', 'class_tier', 'program_name_snapshot', 'bundle_name_snapshot',
     'payment_method_id', 'special_request', 'order_purpose', 'is_past_deal', 'purchased_at', 'completed_at', 'version',
 ])]
@@ -66,6 +66,7 @@ class Deal extends Model
     {
         return [
             'agreed_amount' => 'decimal:2',
+            'price_per_student' => 'decimal:2',
             'program_price_snapshot' => 'decimal:2',
             'bundle_price_snapshot' => 'decimal:2',
             'purchased_at' => 'datetime',
@@ -879,6 +880,22 @@ class Deal extends Model
         $this->refresh();
         // A query update fires no model event: the handling tasks follow here.
         \App\Services\DealTasks::sync($this);
+    }
+
+    /** Priced by number of students: the agreed amount is students × price per student. */
+    public function isPricedPerStudent(): bool
+    {
+        return $this->price_per_student !== null;
+    }
+
+    /** students × price per student, or null when not priced per student. */
+    public static function perStudentAmount(int|string|null $studentsCount, float|string|null $pricePerStudent): ?float
+    {
+        if ($pricePerStudent === null || $pricePerStudent === '' || $studentsCount === null || $studentsCount === '') {
+            return null;
+        }
+
+        return round((int) $studentsCount * (float) $pricePerStudent, 2);
     }
 
     public function updatePaymentMethod(?int $paymentMethodId): void

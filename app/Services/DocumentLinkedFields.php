@@ -52,7 +52,9 @@ class DocumentLinkedFields
         'deal.program_name' => 'שם התוכנית/המארז שנרכש',
         'deal.items' => 'פירוט התוכניות והמארזים בעסקה (טבלה, שורה לכל פריט)',
         'deal.agreed_amount' => 'סכום העסקה המוסכם',
+        'deal.price' => 'מחיר העסקה (כולל ש"ח, ובמחיר לפי תלמידות: מחיר לתלמידה וסה"כ)',
         'deal.students_count' => 'מספר תלמידות',
+        'deal.price_per_student' => 'מחיר לתלמידה',
         'deal.class_tier' => 'מספר כיתות (לפיו המחיר)',
         'deal.list_price' => 'מחיר מחירון',
         'deal.discount' => 'הנחה (מחיר מחירון פחות הסכום המוסכם)',
@@ -228,7 +230,9 @@ class DocumentLinkedFields
                 ->map(fn ($item) => $item->name_snapshot.self::ITEM_SEPARATOR.self::money($item->amount))
                 ->implode("\n"),
             'deal.agreed_amount' => self::money($deal->agreed_amount),
+            'deal.price' => self::priceText($deal),
             'deal.students_count' => $deal->students_count === null ? null : (string) $deal->students_count,
+            'deal.price_per_student' => self::money($deal->price_per_student),
             'deal.class_tier' => $deal->class_tier ? (\App\Models\Program::CLASS_TIERS[$deal->class_tier] ?? $deal->class_tier) : null,
             'deal.list_price' => self::money($listPrice),
             'deal.discount' => $listPrice !== null && (float) $listPrice > (float) $deal->agreed_amount
@@ -286,6 +290,15 @@ class DocumentLinkedFields
 
         if ($key === 'deal.students_count' && ctype_digit($value)) {
             $deal->update(['students_count' => (int) $value]);
+
+            // Priced per student: the amount follows the new count while it may still change.
+            $amount = Deal::perStudentAmount((int) $value, $deal->price_per_student);
+
+            if ($amount > 0 && abs($amount - (float) $deal->agreed_amount) >= 0.005
+                && ! $deal->amountLockReason() && $deal->items()->count() <= 1) {
+                $deal->items()->first()?->update(['amount' => $amount]);
+                $deal->update(['agreed_amount' => $amount]);
+            }
         }
     }
 
@@ -421,6 +434,25 @@ class DocumentLinkedFields
     }
 
     /** "4,800" — or "4,800.50" when there are agorot. */
+    /**
+     * The deal's price as a sentence (2026-12-02): "Y ש"ח", or — priced per
+     * student — "X ש"ח לתלמידה בהתאם למספר התלמידות, סה"כ Y ש"ח".
+     */
+    private static function priceText(Deal $deal): ?string
+    {
+        $total = self::money($deal->agreed_amount);
+
+        if ($total === null) {
+            return null;
+        }
+
+        if (! $deal->isPricedPerStudent()) {
+            return "{$total} ש\"ח";
+        }
+
+        return self::money($deal->price_per_student)." ש\"ח לתלמידה בהתאם למספר התלמידות, סה\"כ {$total} ש\"ח";
+    }
+
     private static function money(mixed $amount): ?string
     {
         if ($amount === null) {

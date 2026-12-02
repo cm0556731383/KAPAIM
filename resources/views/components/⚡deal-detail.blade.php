@@ -71,6 +71,11 @@ class extends Component
 
     public string $studentsCount = '';
 
+    /** Price by number of students — the agreed amount is students × price per student. */
+    public bool $pricedPerStudent = false;
+
+    public string $pricePerStudent = '';
+
     public string $paymentMethodId = '';
 
     /** FR-8.19 conflict error — a friendly banner, not a silent overwrite. */
@@ -284,6 +289,8 @@ class extends Component
         $this->orderPurpose = (string) $this->deal->order_purpose;
         $this->isPastDeal = (bool) $this->deal->is_past_deal;
         $this->studentsCount = (string) ($this->deal->students_count ?? '');
+        $this->pricedPerStudent = $this->deal->isPricedPerStudent();
+        $this->pricePerStudent = $this->pricedPerStudent ? (string) (float) $this->deal->price_per_student : '';
         $this->paymentMethodId = (string) ($this->deal->payment_method_id ?? '');
     }
 
@@ -293,9 +300,44 @@ class extends Component
      * conflict message instead of overwriting. The amount locks once
      * invoiced (Deal::amountLockReason()).
      */
+    /** Priced per student: the amount field shows students × price as they're typed. */
+    public function updatedPricePerStudent(): void
+    {
+        $this->fillPerStudentAmount();
+    }
+
+    public function updatedStudentsCount(): void
+    {
+        $this->fillPerStudentAmount();
+    }
+
+    public function updatedPricedPerStudent(): void
+    {
+        $this->fillPerStudentAmount();
+    }
+
+    private function fillPerStudentAmount(): void
+    {
+        if (! $this->pricedPerStudent || ! is_numeric($this->pricePerStudent) || ! ctype_digit(trim($this->studentsCount))) {
+            return;
+        }
+
+        $amount = Deal::perStudentAmount(trim($this->studentsCount), $this->pricePerStudent);
+        $this->agreedAmount = (string) $amount;
+    }
+
     public function saveDetails(ActivityLogger $activityLogger): void
     {
         $this->detailsError = null;
+
+        if ($this->pricedPerStudent) {
+            $this->validate([
+                'pricePerStudent' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
+                'studentsCount' => ['required', 'integer', 'min:1'],
+            ], [], ['pricePerStudent' => 'מחיר לתלמידה', 'studentsCount' => 'מספר תלמידות']);
+
+            $this->agreedAmount = (string) Deal::perStudentAmount($this->studentsCount, $this->pricePerStudent);
+        }
 
         $data = $this->validate([
             'agreedAmount' => ['required', 'numeric', 'gt:0', \App\Support\Money::maxRule()],
@@ -334,6 +376,7 @@ class extends Component
                 'order_purpose' => trim((string) $data['orderPurpose']) ?: null,
                 'is_past_deal' => (bool) $data['isPastDeal'],
                 'students_count' => $data['studentsCount'] !== null && $data['studentsCount'] !== '' ? (int) $data['studentsCount'] : null,
+                'price_per_student' => $this->pricedPerStudent ? round((float) $this->pricePerStudent, 2) : null,
                 'payment_method_id' => $data['paymentMethodId'] ?: null,
             ]);
         } catch (\RuntimeException $e) {
@@ -1607,7 +1650,7 @@ class extends Component
                         <label for="agreedAmount">סכום מוסכם</label>
                         @php $amountLockReason = $deal->amountLockReason(); @endphp
                         @php $amountLockReason ??= $deal->items->count() > 1 ? 'סכום השורות — משנים אותו בעריכת התוכניות בעסקה.' : null; @endphp
-                        <input type="text" id="agreedAmount" wire:model="agreedAmount" class="ltr-num" dir="ltr" @disabled($amountLockReason) @if ($amountLockReason) title="{{ $amountLockReason }}" @endif>
+                        <input type="text" id="agreedAmount" wire:model="agreedAmount" class="ltr-num" dir="ltr" @disabled($amountLockReason || $pricedPerStudent) @if ($amountLockReason) title="{{ $amountLockReason }}" @endif>
                         @if ($amountLockReason) <div style="color: var(--color-text-secondary); font-size: var(--fs-caption); margin-top: 4px;">{{ $amountLockReason }}</div> @endif
                         @error('agreedAmount') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                     </div>
@@ -1622,9 +1665,19 @@ class extends Component
                     </div>
                     <div>
                         <label for="studentsCount">מספר תלמידות</label>
-                        <input type="text" id="studentsCount" wire:model="studentsCount" class="ltr-num" dir="ltr" inputmode="numeric">
+                        <input type="text" id="studentsCount" wire:model.live.debounce.400ms="studentsCount" class="ltr-num" dir="ltr" inputmode="numeric">
                         @error('studentsCount') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                     </div>
+                    <div class="full">
+                        <span class="checkbox-row"><input type="checkbox" id="pricedPerStudent" wire:model.live="pricedPerStudent" @disabled($amountLockReason && ! $pricedPerStudent)><label for="pricedPerStudent" style="margin:0">מחיר לפי מספר תלמידות</label></span>
+                    </div>
+                    @if ($pricedPerStudent)
+                        <div>
+                            <label for="pricePerStudent">מחיר לתלמידה</label>
+                            <input type="text" id="pricePerStudent" wire:model.live.debounce.400ms="pricePerStudent" class="ltr-num" dir="ltr" inputmode="decimal" @disabled($amountLockReason)>
+                            @error('pricePerStudent') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                        </div>
+                    @endif
                     <div class="full">
                         <label for="orderPurpose">מטרת ההזמנה</label>
                         <textarea id="orderPurpose" wire:model="orderPurpose" rows="2" placeholder="לא חובה — למשל: קיטנת חנוכה"></textarea>
