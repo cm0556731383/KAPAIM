@@ -71,7 +71,12 @@ Never on a real server:
 - `php artisan db:seed` with no class. That is the demo `DatabaseSeeder`, with users whose password is `password`.
 - `migrate:fresh`, `migrate:reset`, `db:wipe`.
 - Running the tests after `config:cache` without `config:clear` first. `RefreshDatabase`
-  could then hit the real database.
+  could then hit the real database. (`tests/TestCase.php` now refuses to run with cached config or a
+  non-`:memory:` database. After deploying use `optimize:clear`, not `optimize`.)
+- Letting tests reach Smove, SUMIT or anything on the internet. `tests/TestCase.php` blocks every
+  request not covered by `Http::fake()`. `TESTS_ALLOW_EXTERNAL_HTTP=yes` lifts it: never set it
+  without the owner's explicit approval (a 2026-12-02 run sent ~92 contact changes to her real Smove list).
+- Running the whole suite without need. Run the test file for the change; ask before a full run.
 
 Gotchas:
 - **`.env` changes:** containers read `.env` only when created, so run `docker compose up -d --force-recreate`.
