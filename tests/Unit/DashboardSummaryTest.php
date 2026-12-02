@@ -255,7 +255,7 @@ class DashboardSummaryTest extends TestCase
 
         $items = $this->dashboard->attentionItems($this->owner);
 
-        $this->assertFalse($items->contains(fn ($item) => str_contains($item['label'], 'טרם נשלחו חומרים') && str_contains($item['label'], 'בית ספר עם חומרים')));
+        $this->assertFalse($items->contains(fn ($item) => str_contains($item['label'], 'לשלוח חומרים') && str_contains($item['label'], 'בית ספר עם חומרים')));
     }
 
     public function test_a_fully_paid_deal_with_no_material_delivery_at_all_appears_as_materials_not_sent(): void
@@ -264,7 +264,7 @@ class DashboardSummaryTest extends TestCase
 
         $items = $this->dashboard->attentionItems($this->owner);
 
-        $match = $items->first(fn ($item) => str_contains($item['label'], 'טרם נשלחו חומרים') && str_contains($item['label'], 'בית ספר בלי חומרים בכלל'));
+        $match = $items->first(fn ($item) => str_contains($item['label'], 'לשלוח חומרים') && str_contains($item['label'], 'בית ספר בלי חומרים בכלל'));
         $this->assertNotNull($match);
         $this->assertSame('לשליחה', $match['badge']);
     }

@@ -811,6 +811,11 @@ class Document extends Model
 
             $document->status_id = self::statusForDates($document)->id;
         });
+
+        // Signing, sending or deleting a document moves the deal's handling tasks (App\Services\DealTasks).
+        $sync = fn (self $document) => $document->deal_id ? \App\Services\DealTasks::sync(Deal::find($document->deal_id)) : null;
+        static::saved($sync);
+        static::deleted($sync);
     }
 
     public static function statusForDates(self $document): StatusDefinition

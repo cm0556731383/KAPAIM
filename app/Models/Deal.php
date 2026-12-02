@@ -37,6 +37,12 @@ class Deal extends Model
 {
     use HasFactory;
 
+    /** Opens/closes the deal's handling tasks (App\Services\DealTasks). */
+    protected static function booted(): void
+    {
+        static::saved(fn (self $deal) => \App\Services\DealTasks::sync($deal));
+    }
+
     public const DEFAULT_STATUS_NAME = 'פתוחה';
 
     public const CANCELLED_STATUS_NAME = 'מבוטלת';
@@ -753,6 +759,8 @@ class Deal extends Model
         }
 
         $this->refresh();
+        // A query update fires no model event: the handling tasks follow here.
+        \App\Services\DealTasks::sync($this);
     }
 
     /**
@@ -868,6 +876,8 @@ class Deal extends Model
         }
 
         $this->refresh();
+        // A query update fires no model event: the handling tasks follow here.
+        \App\Services\DealTasks::sync($this);
     }
 
     public function updatePaymentMethod(?int $paymentMethodId): void

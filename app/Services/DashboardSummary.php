@@ -143,7 +143,8 @@ class DashboardSummary
         return collect()
             ->merge($this->upFollowItems($user))
             ->merge($this->personalTaskItems($user))
-            ->merge($this->overdueCollectionItems($user))
+            ->merge($this->sendContractItems($user))
+            ->merge($this->collectionTaskItems($user))
             ->merge($this->awaitingReceiptItems($user))
             ->merge($this->materialsNotSentItems($user))
             ->merge($this->materialsAwaitingAcknowledgementItems($user))
@@ -269,27 +270,50 @@ class DashboardSummary
             ->values();
     }
 
-    /** Overdue collection TASK rows (task_type='collection') — payments.manage gated. */
-    private function overdueCollectionItems(User $user): Collection
+    /**
+     * Open send_contract tasks (App\Services\DealTasks): a quote was
+     * confirmed and no contract went out yet. Shown at once. deals.view gated.
+     */
+    private function sendContractItems(User $user): Collection
+    {
+        if (! $user->hasPermission('deals', 'view')) {
+            return collect();
+        }
+
+        return $this->openDealTasks(DealTasks::SEND_CONTRACT)
+            ->map(fn (Task $task) => [
+                'label' => ($task->deal->customer?->school?->name ?? '—').' — הצעת המחיר אושרה, לשלוח חוזה',
+                'subtitle' => $task->deal->itemsLabel(),
+                'badge' => 'לשליחה',
+                'badgeClass' => 'badge-primary',
+                'url' => route('deal-detail', $task->deal),
+            ])
+            ->values();
+    }
+
+    /**
+     * Every open collection task (App\Services\DealTasks) — shown from the
+     * day it opens, "באיחור" once its due date passed. payments.view gated.
+     */
+    private function collectionTaskItems(User $user): Collection
     {
         if (! $user->hasPermission('payments', 'view')) {
             return collect();
         }
 
-        return Task::where('task_type', 'collection')
-            ->where('status', \App\Models\Task::STATUS_OPEN)
-            ->whereNotNull('due_at')
-            ->where('due_at', '<', Carbon::today())
-            ->with('deal.customer.school')
-            ->get()
-            ->filter(fn (Task $task) => $task->deal !== null && ! $task->deal->is_past_deal)
-            ->map(fn (Task $task) => [
-                'label' => ($task->deal->customer->school?->name ?? '—').' — נשלחה חשבונית, ממתינה לתשלום',
-                'subtitle' => $task->deal->itemsLabel().' · משימת גבייה',
-                'badge' => 'באיחור',
-                'badgeClass' => 'badge-error',
-                'url' => route('deal-detail', $task->deal),
-            ])
+        return $this->openDealTasks(DealTasks::COLLECTION)
+            ->map(function (Task $task) {
+                $overdue = $task->due_at && $task->due_at->lt(Carbon::today());
+                $invoiced = $task->deal->issuedInvoice() !== null;
+
+                return [
+                    'label' => ($task->deal->customer?->school?->name ?? '—').($invoiced ? ' — נשלחה חשבונית, ממתינה לתשלום' : ' — נחתמו טופס הזמנה וחוזה, לגבייה'),
+                    'subtitle' => $task->deal->itemsLabel().' · משימת גבייה',
+                    'badge' => $overdue ? 'באיחור' : 'לגבייה',
+                    'badgeClass' => $overdue ? 'badge-error' : 'badge-warning',
+                    'url' => route('deal-detail', $task->deal),
+                ];
+            })
             ->values();
     }
 
@@ -318,10 +342,9 @@ class DashboardSummary
     }
 
     /**
-     * A fully-paid deal against a catalog program whose customer+program
-     * combination has no MaterialDelivery row at all yet (never sent) —
-     * distinct from MaterialDelivery::needingAttention(), which only covers
-     * a delivery that WAS sent but nobody has acted on. materials.manage gated.
+     * Open send_materials tasks (App\Services\DealTasks): the invoice went
+     * out and a program in the deal has no materials delivery yet.
+     * materials.view gated.
      */
     private function materialsNotSentItems(User $user): Collection
     {
@@ -329,19 +352,13 @@ class DashboardSummary
             return collect();
         }
 
-        return $this->paidDeals()
-            ->whereHas('items', fn ($q) => $q->whereNotNull('program_id'))
-            ->with('items')
-            ->get()
-            ->filter(fn (Deal $deal) => $deal->programIds()->contains(fn ($programId) => ! MaterialDelivery::where('customer_id', $deal->customer_id)
-                ->where('program_id', $programId)
-                ->exists()))
-            ->map(fn (Deal $deal) => [
-                'label' => ($deal->customer->school?->name ?? '—').' — עסקה הושלמה, טרם נשלחו חומרים',
-                'subtitle' => $deal->itemsLabel(),
+        return $this->openDealTasks(DealTasks::SEND_MATERIALS)
+            ->map(fn (Task $task) => [
+                'label' => ($task->deal->customer?->school?->name ?? '—').' — נשלחה חשבונית, לשלוח חומרים',
+                'subtitle' => $task->deal->itemsLabel(),
                 'badge' => 'לשליחה',
                 'badgeClass' => 'badge-primary',
-                'url' => route('customer-detail', $deal->customer),
+                'url' => route('customer-detail', ['customer' => $task->deal->customer, 'tab' => 'materials']),
             ])
             ->values();
     }
@@ -444,6 +461,18 @@ class DashboardSummary
             ->map(fn (Task $task) => $task->deal)
             ->filter(fn (?Deal $deal) => $deal && ! $deal->is_past_deal)
             ->unique('id')
+            ->values();
+    }
+
+    /** Open tasks of $type on deals still needing handling, oldest first. */
+    private function openDealTasks(string $type): Collection
+    {
+        return Task::where('task_type', $type)
+            ->where('status', Task::STATUS_OPEN)
+            ->with('deal.customer.school')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Task $task) => $task->deal !== null && ! $task->deal->is_past_deal)
             ->values();
     }
 

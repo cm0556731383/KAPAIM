@@ -114,7 +114,7 @@ class PaymentsCollectionsTest extends TestCase
 
         $deal->update(['updated_at' => now()->subDays(2)]);
         $this->artisan('collections:process');
-        $this->assertSame(0, Task::where('deal_id', $deal->id)->where('task_type', 'collection')->count());
+        $this->assertSame(0, Task::where('deal_id', $deal->id)->where('task_type', 'collection')->where('status', 'open')->count());
 
         // Inside the customer card: no debt badge, the pending checks show instead.
         Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $deal->customer])
@@ -688,24 +688,15 @@ class PaymentsCollectionsTest extends TestCase
 
     // ----- collections automation (FR-4.35-FR-4.37) -----
 
-    public function test_no_collection_task_is_created_before_one_day_has_passed(): void
+    /** 2026-12-02: the collection task opens as soon as the invoice is sent, not a day later. */
+    public function test_collection_task_opens_as_soon_as_the_invoice_is_sent(): void
     {
         $deal = $this->invoiceSentDeal();
-
-        $this->travel(12)->hours();
-        $this->artisan('collections:process');
-
-        $this->assertSame(0, Task::where('task_type', 'collection')->where('deal_id', $deal->id)->count());
-    }
-
-    public function test_collection_task_is_created_one_day_after_invoice_sent_with_no_payment(): void
-    {
-        $deal = $this->invoiceSentDeal();
-
-        $this->travel(25)->hours();
-        $this->artisan('collections:process');
 
         $this->assertSame(1, Task::where('task_type', 'collection')->where('deal_id', $deal->id)->where('status', 'open')->count());
+
+        $this->artisan('collections:process');
+        $this->assertSame(1, Task::where('task_type', 'collection')->where('deal_id', $deal->id)->count());
     }
 
     /** 2026-11-30: a past deal (imported, or marked so) gets no collection task and its open one closes. */
@@ -728,7 +719,7 @@ class PaymentsCollectionsTest extends TestCase
         $paid->update([
             'status_id' => StatusDefinition::firstOrCreate(['scope' => 'deal', 'name' => Deal::PAID_STATUS_NAME], ['is_active' => true])->id,
         ]);
-        $label = $paid->customer->school->name.' — עסקה הושלמה, טרם נשלחו חומרים';
+        $label = $paid->customer->school->name.' — נשלחה חשבונית, לשלוח חומרים';
         $summary = app(\App\Services\DashboardSummary::class);
         $this->assertTrue($summary->attentionItems($this->owner)->pluck('label')->contains($label));
 
@@ -785,6 +776,67 @@ class PaymentsCollectionsTest extends TestCase
 
         $this->assertSame('done', $openTask->fresh()->status);
         $this->assertSame(0, Task::where('task_type', 'collection')->where('deal_id', $deal->id)->where('status', 'open')->count());
+    }
+
+    // ----- a deal's handling tasks (App\Services\DealTasks, 2026-12-02) -----
+
+    public function test_a_confirmed_quote_opens_a_send_contract_task_until_the_contract_is_sent(): void
+    {
+        $deal = $this->createDeal();
+        $logger = app(\App\Services\ActivityLogger::class);
+
+        Document::recordExternal($deal, 'quote', 'signed', today(), null, $logger);
+        $task = Task::where('deal_id', $deal->id)->where('task_type', 'send_contract')->where('status', 'open')->firstOrFail();
+        $this->assertTrue($this->homeLabels()->contains($deal->customer->school->name.' — הצעת המחיר אושרה, לשלוח חוזה'));
+
+        Document::recordExternal($deal, 'contract', 'sent', today(), null, $logger);
+        $this->assertSame('done', $task->fresh()->status);
+    }
+
+    public function test_signing_the_order_form_and_contract_opens_a_collection_task_shown_at_once(): void
+    {
+        $deal = $this->createDeal();
+        $logger = app(\App\Services\ActivityLogger::class);
+
+        Document::recordExternal($deal, 'order_form', 'signed', today(), null, $logger);
+        $this->assertSame(0, Task::where('deal_id', $deal->id)->where('task_type', 'collection')->count());
+
+        Document::recordExternal($deal, 'contract', 'signed', today(), null, $logger);
+        $this->assertSame(1, Task::where('deal_id', $deal->id)->where('task_type', 'collection')->where('status', 'open')->count());
+        $this->assertTrue($this->homeLabels()->contains($deal->customer->school->name.' — נחתמו טופס הזמנה וחוזה, לגבייה'));
+    }
+
+    public function test_a_sent_invoice_opens_a_send_materials_task_until_the_materials_go_out(): void
+    {
+        $deal = $this->dealWithInvoice();
+        $task = Task::where('deal_id', $deal->id)->where('task_type', 'send_materials')->where('status', 'open')->firstOrFail();
+        $this->assertTrue($this->homeLabels()->contains($deal->customer->school->name.' — נשלחה חשבונית, לשלוח חומרים'));
+
+        \App\Models\MaterialDelivery::create([
+            'customer_id' => $deal->customer_id, 'program_id' => $deal->program_id,
+            'status_id' => StatusDefinition::firstOrCreate(['scope' => 'material_delivery', 'name' => 'נשלח'], ['is_active' => true])->id,
+            'sent_at' => now(),
+        ]);
+        $this->assertSame('done', $task->fresh()->status);
+    }
+
+    public function test_a_past_deal_gets_no_handling_tasks(): void
+    {
+        $deal = $this->createDeal();
+        $deal->update(['is_past_deal' => true]);
+        $logger = app(\App\Services\ActivityLogger::class);
+
+        Document::recordExternal($deal, 'quote', 'signed', today(), null, $logger);
+        Document::recordExternal($deal, 'order_form', 'signed', today(), null, $logger);
+        Document::recordExternal($deal, 'contract', 'signed', today(), null, $logger);
+        $this->artisan('collections:process');
+
+        $this->assertSame(0, Task::where('deal_id', $deal->id)->where('status', 'open')->count());
+    }
+
+    private function homeLabels(): \Illuminate\Support\Collection
+    {
+        return app(\App\Services\DashboardSummary::class)->attentionItems($this->owner)->pluck('label');
     }
 
     public function test_collections_job_never_sends_mail_or_notifications(): void

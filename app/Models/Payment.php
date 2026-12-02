@@ -29,6 +29,13 @@ class Payment extends Model
 {
     use HasFactory, SoftDeletes;
 
+    protected static function booted(): void
+    {
+        $sync = fn (self $payment) => \App\Services\DealTasks::sync($payment->deal_id ? Deal::find($payment->deal_id) : null);
+        static::saved($sync);
+        static::deleted($sync);
+    }
+
     public const CHECK_RECEIVED = 'received';
 
     public const CHECK_CLEARED = 'cleared';

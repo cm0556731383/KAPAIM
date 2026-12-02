@@ -40,6 +40,13 @@ class MaterialDelivery extends Model
 {
     use HasFactory;
 
+    /** A program's materials went out: the customer's deals may close their send_materials task. */
+    protected static function booted(): void
+    {
+        static::saved(fn (self $delivery) => Deal::where('customer_id', $delivery->customer_id)->get()
+            ->each(fn (Deal $deal) => \App\Services\DealTasks::sync($deal)));
+    }
+
     public const STATUS_NOT_OPENED = 'טרם נפתח';
 
     public const STATUS_OPENED = 'נפתח';
