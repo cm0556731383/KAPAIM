@@ -1635,11 +1635,7 @@ class extends Component
                         <textarea id="specialRequest" wire:model="specialRequest" rows="3" placeholder="לא חובה — הערה חופשית"></textarea>
                     </div>
                     <div class="full">
-                        <label style="display:flex; align-items:center; gap:6px; font-weight:400">
-                            <input type="checkbox" wire:model="isPastDeal">
-                            עסקת עבר — לא דורשת טיפול
-                        </label>
-                        <div style="color: var(--color-text-secondary); font-size: var(--fs-caption); margin-top: 4px;">עסקת עבר לא מופיעה ב"משימות ופריטי טיפול" ולא נפתחות לה משימות גבייה. עסקאות מיבוא מסומנות כך מעצמן.</div>
+                        <span class="checkbox-row"><input type="checkbox" id="isPastDeal" wire:model="isPastDeal"><label for="isPastDeal" style="margin:0">עסקת עבר — לא דורשת טיפול</label></span>
                     </div>
                     <div class="full"><button type="submit" class="btn btn-primary">שמירת פרטי עסקה</button></div>
                 </form>
