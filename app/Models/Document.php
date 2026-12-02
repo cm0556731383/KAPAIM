@@ -1054,7 +1054,10 @@ class Document extends Model
         foreach ($this->templateFields() as $field) {
             $value = trim((string) ($valuesByFieldId[$field->id] ?? ($this->field_values[$field->id]['value'] ?? '')));
 
-            if ($field->is_required && $value === '') {
+            // An empty note isn't shown on the form at all (DocumentLinkedFields::BLANK_WHEN_EMPTY).
+            $hidden = $field->field_type === 'linked' && \App\Services\DocumentLinkedFields::blankWhenEmpty($field->linked_field);
+
+            if ($field->is_required && $value === '' && ! $hidden) {
                 throw new RuntimeException("השדה \"{$field->name}\" הוא שדה חובה.");
             }
 

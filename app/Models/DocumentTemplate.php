@@ -150,9 +150,16 @@ class DocumentTemplate extends Model
     {
         $content = (string) $this->content;
 
+        // No values at all = the template manager's preview, which shows every field's name.
+        $isDocument = $valuesByFieldId !== [];
+
         foreach ($this->fields as $field) {
             $value = $valuesByFieldId[$field->id] ?? null;
-            $blank = $printFriendly ? str_repeat('_', 24) : '['.e($field->name).']';
+            $blank = match (true) {
+                $isDocument && $field->field_type === 'linked' && \App\Services\DocumentLinkedFields::blankWhenEmpty($field->linked_field) => '',
+                $printFriendly => str_repeat('_', 24),
+                default => '['.e($field->name).']',
+            };
             $content = str_replace(
                 $field->placeholderToken(),
                 $value !== null && $value !== '' ? \App\Services\DocumentLinkedFields::valueHtml($field->linked_field, (string) $value) : $blank,

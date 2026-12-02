@@ -1107,6 +1107,36 @@ class DocumentsEngineTest extends TestCase
             ->assertOk()->assertSee('סמן כנחתם')->assertSee('טופס מקוון + PDF');
     }
 
+    /** 2026-12-02: an empty note shows nothing — no "[name]", no blank line, nothing to fill in. */
+    public function test_an_empty_notes_field_shows_nothing(): void
+    {
+        $deal = $this->createDeal();
+        $template = $this->createTemplate('order_form', [
+            ['name' => 'הערות', 'field_type' => 'linked', 'linked_field' => 'deal.special_request', 'is_required' => true],
+            ['name' => 'הערות לקוחה', 'field_type' => 'linked', 'linked_field' => 'customer.school_notes'],
+            ['name' => 'שם איש קשר', 'field_type' => 'manual'],
+        ]);
+        $template->update(['content' => 'א{{הערות}}ב ג{{הערות_לקוחה}}ד {{שם_איש_קשר}}']);
+        $template->refresh();
+        $document = Document::generateFor($deal, $template);
+        $this->assertStringContainsString('אב גד', $document->rendered_content);
+        $this->assertStringContainsString('[שם איש קשר]', $document->rendered_content);
+        $this->assertStringContainsString('אב גד', $document->printFriendlyContent());
+
+        $form = Livewire::test('document-sign', ['document' => $document])->instance()->formContent();
+        $this->assertStringContainsString('אב גד', $form);
+        $this->assertSame(1, substr_count($form, '<input'));
+
+        // A required note left empty doesn't block confirming.
+        $document->confirm([], app(\App\Services\ActivityLogger::class));
+        $this->assertNotNull($document->fresh()->confirmed_at);
+
+        // Filled in, it shows; the template manager's preview still shows the field's name.
+        $deal->update(['special_request' => 'להביא מקרן']);
+        $this->assertStringContainsString('אלהביא מקרןב', Document::generateFor($deal->fresh(), $template)->rendered_content);
+        $this->assertStringContainsString('[הערות]', $template->renderContent());
+    }
+
     private function createDeal(): Deal
     {
         $customer = $this->createCustomer();

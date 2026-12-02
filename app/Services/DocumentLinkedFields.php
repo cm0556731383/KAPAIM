@@ -302,6 +302,18 @@ class DocumentLinkedFields
         }
     }
 
+    /**
+     * Optional linked fields that show nothing at all when empty (2026-12-02:
+     * the notes) — no "[field name]", no blank line, nothing for the
+     * customer to fill in.
+     */
+    public const BLANK_WHEN_EMPTY = ['deal.special_request', 'customer.school_notes'];
+
+    public static function blankWhenEmpty(?string $key): bool
+    {
+        return $key !== null && in_array($key, self::BLANK_WHEN_EMPTY, true);
+    }
+
     /** Whether a value submitted for this key is written back to the customer card (see applyBack()). */
     public static function isWritable(string $key): bool
     {

@@ -77,6 +77,11 @@ class extends Component
         return $this->document->documentTemplate->renderFormContent(function ($field) {
             $value = (string) ($this->fieldValues[$field->id] ?? '');
 
+            // An empty note shows nothing — nothing to fill in either.
+            if ($value === '' && $field->field_type === 'linked' && DocumentLinkedFields::blankWhenEmpty($field->linked_field)) {
+                return '';
+            }
+
             if ($this->readonlyFields[$field->id] ?? false) {
                 return DocumentLinkedFields::isMultiline($field->linked_field)
                     ? DocumentLinkedFields::valueHtml($field->linked_field, $value)
