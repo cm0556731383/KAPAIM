@@ -68,12 +68,17 @@ final class EmailMessage
      * An email composed by hand (a mailing-list send, a general template):
      * the text inside the branded shell, or the owner's own HTML as is. The
      * attached materials replace {{רשימת_החומרים}}, or go at the end under
-     * their own heading; nothing is added when nothing is attached.
+     * their own heading; nothing is added when nothing is attached (and
+     * the token itself is dropped).
      *
      * @param  array<int, array{name: string, url: string}>  $links
      */
     public static function composed(string $subject, string $body, bool $isHtml, array $links = []): self
     {
+        if (! $links) {
+            $body = str_replace(EmailTemplate::MATERIALS_LIST_TOKEN, '', $body);
+        }
+
         $blocks = $links ? [EmailTemplate::MATERIALS_LIST_TOKEN => self::materialsList($body, $links)] : [];
 
         return new self($subject, $isHtml

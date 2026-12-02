@@ -1313,7 +1313,6 @@ class extends Component
     public function emailTemplateMessage(): \App\Support\EmailMessage
     {
         $rendered = $this->emailTemplatePreview();
-        $example = fn (string $name) => ['name' => $name, 'url' => '#'];
         $isHtml = $this->emailTemplateFormat === EmailTemplate::FORMAT_HTML && in_array($this->emailTemplateType, EmailTemplate::HTML_TYPES, true);
 
         return match ($this->emailTemplateType) {
@@ -1322,7 +1321,7 @@ class extends Component
                 ['label' => 'תשלום מתאריך 03/09/2026 · ₪1,250', 'url' => '#'],
                 ['label' => 'תשלום מתאריך 21/09/2026 · ₪480', 'url' => '#'],
             ]),
-            EmailTemplate::MATERIAL_DELIVERY => \App\Support\EmailMessage::materials($rendered['subject'], $rendered['content'], '#', [$example('סרטון הדרכה')], '#', $isHtml),
+            EmailTemplate::MATERIAL_DELIVERY => \App\Support\EmailMessage::materials($rendered['subject'], $rendered['content'], '#', [], '#', $isHtml),
             EmailTemplate::MATERIAL_REMINDER => \App\Support\EmailMessage::materialReminder($rendered['subject'], $rendered['content'], '#'),
             EmailTemplate::DOCUMENT_SEND => \App\Support\EmailMessage::document($rendered['subject'], $rendered['content'], '#'),
             EmailTemplate::DOCUMENTS_SEND => \App\Support\EmailMessage::documents($rendered['subject'], $rendered['content'], [['label' => 'טופס הזמנה', 'url' => '#'], ['label' => 'חוזה', 'url' => '#']]),
@@ -1331,7 +1330,8 @@ class extends Component
                 ['title' => 'להתקשר למנהלת', 'subtitle' => 'תזכורת בליד · בית ספר אורות', 'description' => null, 'url' => '#'],
                 ['title' => 'גבייה: עסקה #12', 'subtitle' => 'גבייה · בית ספר אורות', 'description' => null, 'url' => '#'],
             ]),
-            EmailTemplate::GENERAL => \App\Support\EmailMessage::composed($rendered['subject'], $rendered['content'], $isHtml, [$example('חוברת לתלמידה.pdf'), $example('סרטון הדרכה')]),
+            // Nothing is attached to a template on its own — materials appear only in a real send that has them.
+            EmailTemplate::GENERAL => \App\Support\EmailMessage::composed($rendered['subject'], $rendered['content'], $isHtml),
             default => \App\Support\EmailMessage::transactional($rendered['subject'], $rendered['content']),
         };
     }

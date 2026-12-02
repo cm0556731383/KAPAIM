@@ -288,7 +288,8 @@ class ReferenceDataSettingsTest extends TestCase
             ->set('emailTemplateHtmlFile', \Illuminate\Http\UploadedFile::fake()->createWithContent('news.html', $html))
             ->assertSet('emailTemplateContent', $html)
             ->assertSee('קוד ה-HTML');
-        $this->assertStringStartsWith('<html><body><h1>ניוזלטר</h1><ul', $component->instance()->emailTemplateMessage()->html);
+        // Nothing is attached to a template on its own: no materials, and the token itself is dropped.
+        $this->assertSame('<html><body><h1>ניוזלטר</h1></body></html>', $component->instance()->emailTemplateMessage()->html);
         $component->call('saveEmailTemplate')->assertHasNoErrors();
         $this->assertTrue($template->fresh()->isHtml());
         $this->assertSame($html, $template->fresh()->content);
