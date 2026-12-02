@@ -32,6 +32,9 @@ step "עדכון מסד הנתונים והפעלה מחדש"
 compose up -d
 compose exec -T app php artisan migrate --force
 compose exec -T app php artisan optimize:clear
+# Opens/closes every deal's handling tasks now (normally nightly), so existing
+# deals get them right after an update. Safe to repeat.
+compose exec -T app php artisan collections:process
 # nginx resolves the app container once at start; a rebuilt app gets a new
 # address, so without this restart the site answers 502.
 compose restart queue scheduler nginx
