@@ -141,6 +141,9 @@ class extends Component
 
     public string $dealStudentsCount = '';
 
+    /** Discount percent for the new deal (2026-12-02). */
+    public string $dealDiscountPercent = '';
+
     public string $dealPaymentMethodId = '';
 
     /** Business-rule error (FR-7.25) from Deal::createForCustomer() (FR-3.3/FR-8.4/FR-8.5). */
@@ -944,8 +947,9 @@ class extends Component
             'dealOrderPurpose' => ['nullable', 'string', 'max:2000'],
             'dealPaymentMethodId' => ['nullable', 'exists:payment_methods,id'],
             'dealStudentsCount' => ['nullable', 'integer', 'min:0'],
+            'dealDiscountPercent' => ['nullable', 'numeric', 'min:0', 'lt:100'],
             'dealClassTier' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(Program::CLASS_TIERS))],
-        ], [], DealLines::attributes('dealLines') + ['dealStudentsCount' => 'מספר תלמידות', 'dealClassTier' => 'מספר כיתות', 'dealOrderPurpose' => 'מטרת ההזמנה']);
+        ], [], DealLines::attributes('dealLines') + ['dealStudentsCount' => 'מספר תלמידות', 'dealClassTier' => 'מספר כיתות', 'dealOrderPurpose' => 'מטרת ההזמנה', 'dealDiscountPercent' => 'אחוז הנחה']);
 
         $items = DealLines::toItems($this->dealLines);
 
@@ -964,6 +968,7 @@ class extends Component
                 $data['dealSpecialRequest'] ?: null,
                 $data['dealPaymentMethodId'] ?: null,
                 classTier: $this->effectiveDealClassTier(),
+                discountPercent: is_numeric($data['dealDiscountPercent']) ? (float) $data['dealDiscountPercent'] : null,
             );
         } catch (\RuntimeException $e) {
             $this->dealError = $e->getMessage();
@@ -987,7 +992,7 @@ class extends Component
             'deal_id' => $deal->id, 'customer_id' => $this->customer->id,
         ]);
 
-        $this->reset(['dealItem', 'dealLines', 'dealClassTier', 'dealDiscountNote', 'dealSpecialRequest', 'dealOrderPurpose', 'dealPaymentMethodId', 'dealStudentsCount']);
+        $this->reset(['dealItem', 'dealLines', 'dealClassTier', 'dealDiscountNote', 'dealSpecialRequest', 'dealOrderPurpose', 'dealPaymentMethodId', 'dealStudentsCount', 'dealDiscountPercent']);
         unset($this->deals);
 
         $this->redirect(route('deal-detail', $deal), navigate: false);
@@ -1628,6 +1633,13 @@ class extends Component
         ]);
     }
 
+    /** Was subscribed and isn't now — highlighted as eligible for a discount. */
+    #[Computed]
+    public function isFormerSubscriber(): bool
+    {
+        return $this->customer->isFormerSubscriber();
+    }
+
     /** contact id → ids of the deals it was unticked from. */
     #[Computed]
     public function contactExclusions()
@@ -1743,6 +1755,8 @@ class extends Component
             <span class="badge {{ \App\Models\Customer::badgeClassForStatusName($customer->status?->name) }}" style="margin-bottom:8px; display:inline-flex">{{ $customer->status?->name }}</span>
             @if ($this->hasActiveSubscription)
                 <span class="badge badge-primary" style="margin-bottom:8px; margin-inline-start:6px; display:inline-flex">מנויה פעילה</span>
+            @elseif ($this->isFormerSubscriber)
+                <span class="badge badge-warning" style="margin-bottom:8px; margin-inline-start:6px; display:inline-flex">מנויה לשעבר — זכאית לאחוז הנחה</span>
             @endif
             @if ($this->uncoveredBalance > 0)
                 <span class="badge badge-error" style="margin-bottom:8px; margin-inline-start:6px; display:inline-flex">חוב פתוח: ₪{{ number_format($this->uncoveredBalance, 0) }}</span>
@@ -2293,6 +2307,14 @@ class extends Component
                             'programs' => $this->availablePrograms, 'bundles' => $this->availableBundles,
                             'tier' => $this->schoolClassTier ?? ($dealClassTier ?: null),
                         ])
+                        <div>
+                            <label for="dealDiscountPercent">אחוז הנחה</label>
+                            <input type="text" id="dealDiscountPercent" wire:model="dealDiscountPercent" class="ltr-num" dir="ltr" inputmode="decimal" placeholder="0">
+                            @error('dealDiscountPercent') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                            @if ($this->isFormerSubscriber)
+                                <div style="margin-top: 6px;"><span class="badge badge-warning">מנויה לשעבר — זכאית לאחוז הנחה</span></div>
+                            @endif
+                        </div>
                         <div>
                             <label for="dealPaymentMethodId">אמצעי תשלום</label>
                             <select id="dealPaymentMethodId" wire:model="dealPaymentMethodId">

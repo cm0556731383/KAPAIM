@@ -313,16 +313,9 @@ class Document extends Model
         // on the invoice screen until it's sent (FR-4.20). Lines that don't
         // add up to the deal's amount (shouldn't happen) fall back to one.
         if ($document->document_type === 'invoice' && (float) $deal->agreed_amount > 0) {
-            $invoiceName = DocumentLinkedFields::invoiceName($deal);
-            $label = fn (string $item) => $invoiceName ? "{$item} — {$invoiceName}" : $item;
-            $items = $deal->items->filter(fn ($item) => (float) $item->amount > 0);
-
-            if ($items->isNotEmpty() && abs((float) $items->sum('amount') - (float) $deal->agreed_amount) < 0.005) {
-                foreach ($items as $item) {
-                    $document->addLine($label($item->name_snapshot), (float) $item->amount);
-                }
-            } else {
-                $document->addLine($label($deal->itemsLabel()), (float) $deal->agreed_amount);
+            // With a discount, a last negative "הנחה X%" line (2026-12-02).
+            foreach ($deal->invoiceLines(DocumentLinkedFields::invoiceName($deal)) as $line) {
+                $document->addLine($line['description'], $line['amount']);
             }
         }
 
@@ -727,12 +720,8 @@ class Document extends Model
             // The invoice's lines — what it was for, so it counts as issued
             // (Deal::issuedInvoice()). Added before the dates: a sent invoice's lines are locked.
             if ($type === 'invoice' && (float) $deal->agreed_amount > 0) {
-                $items = $deal->items->filter(fn ($item) => (float) $item->amount > 0);
-
-                if ($items->isNotEmpty() && abs((float) $items->sum('amount') - (float) $deal->agreed_amount) < 0.005) {
-                    $items->each(fn ($item) => $document->addLine($item->name_snapshot, (float) $item->amount));
-                } else {
-                    $document->addLine($deal->itemsLabel(), (float) $deal->agreed_amount);
+                foreach ($deal->invoiceLines() as $line) {
+                    $document->addLine($line['description'], $line['amount']);
                 }
             }
 
@@ -917,6 +906,10 @@ class Document extends Model
      */
     public static function generateCreditNoteFor(Deal $deal, float $creditAmount, string $description = 'זיכוי בגין ביטול מנוי'): self
     {
+        if ($creditAmount <= 0) {
+            throw new RuntimeException('סכום הזיכוי חייב להיות גדול מאפס.');
+        }
+
         $invoice = $deal->issuedInvoice();
         self::assertExemptCreditCovered($deal, $invoice, $creditAmount);
 
@@ -1516,7 +1509,8 @@ class Document extends Model
 
         $description = trim($description);
 
-        if ($description === '' || $amount <= 0) {
+        // A negative line is a discount (Deal::invoiceLines()); 0 is never a line.
+        if ($description === '' || abs($amount) < 0.005) {
             throw new RuntimeException('כל שורת פירוט חייבת לכלול תיאור וסכום.');
         }
 

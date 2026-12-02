@@ -144,6 +144,87 @@ class MultiItemDealsTest extends TestCase
         $this->assertStringStartsWith('אדר', $invoice->lines[1]->description);
     }
 
+    /** 2026-12-02: a deal's discount percent — the invoice shows the lines, then a negative discount line. */
+    public function test_a_discount_percent_lowers_the_amount_and_adds_a_negative_invoice_line(): void
+    {
+        $deal = $this->signedDeal([['program' => $this->createProgram('שבט', 1000)], ['program' => $this->createProgram('אדר', 600)]]);
+
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
+            ->assertSet('agreedAmount', '1600')
+            ->set('discountPercent', '15')
+            ->assertSee('1,360.00')
+            ->call('saveDetails')
+            ->assertHasNoErrors();
+
+        $deal->refresh();
+        $this->assertEquals(15, (float) $deal->discount_percent);
+        $this->assertEquals(1360, (float) $deal->agreed_amount);
+        $this->assertEquals(1600, $deal->amountBeforeDiscount());
+        $this->assertEquals(240, $deal->discountAmount());
+        $this->assertEquals(1360, $deal->outstandingBalance());
+
+        $invoice = Document::generateFor($deal, 'invoice', 'digital', $this->createBusinessEntity()->id);
+        $this->assertSame([1000.0, 600.0, -240.0], $invoice->lines->pluck('amount')->map(fn ($v) => (float) $v)->all());
+        $this->assertSame('הנחה 15%', $invoice->lines[2]->description);
+        $this->assertEquals(1360, $invoice->totalAmount());
+
+        $this->assertSame('1,600 ש"ח, בניכוי 15% הנחה: 1,360 ש"ח', DocumentLinkedFields::resolve('deal.price', $deal));
+        $this->assertSame('15%', DocumentLinkedFields::resolve('deal.discount_percent', $deal));
+
+        // The deal card reopens with the price before the discount, and the discount.
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
+            ->assertSet('agreedAmount', '1600')
+            ->assertSet('discountPercent', '15')
+            ->set('discountPercent', '')
+            ->call('saveDetails')
+            ->assertHasNoErrors();
+        $this->assertEquals(1600, (float) $deal->fresh()->agreed_amount);
+        $this->assertNull($deal->fresh()->discount_percent);
+    }
+
+    public function test_a_new_deal_can_have_a_discount_and_a_former_subscriber_is_highlighted(): void
+    {
+        $customer = $this->createCustomer();
+        $program = $this->createProgram('סיון', 1000);
+
+        Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $customer])
+            ->assertDontSee('מנויה לשעבר — זכאית לאחוז הנחה');
+
+        // A subscription that ended makes her a former subscriber.
+        $deal = Deal::createWithItems($customer, [['bundle' => $this->subscriptionBundle('מנוי תשפ"ו')]]);
+        $ended = StatusDefinition::firstOrCreate(['scope' => 'subscription', 'name' => Subscription::ENDED_STATUS_NAME], ['is_active' => true, 'sort_order' => 2]);
+        $deal->subscription->update(['status_id' => $ended->id]);
+        $this->assertTrue($customer->isFormerSubscriber());
+
+        Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $customer])
+            ->assertSee('מנויה לשעבר — זכאית לאחוז הנחה')
+            ->set('activeTab', 'deals')
+            ->set('dealItem', "program:{$program->id}")
+            ->set('dealDiscountPercent', '10')
+            ->call('createDeal')
+            ->assertHasNoErrors();
+
+        $new = Deal::where('customer_id', $customer->id)->latest('id')->first();
+        $this->assertEquals(10, (float) $new->discount_percent);
+        $this->assertEquals(900, (float) $new->agreed_amount);
+        $this->assertEquals(1000, (float) $new->items->first()->amount);
+
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $new])->assertSee('מנויה לשעבר — זכאית לאחוז הנחה');
+    }
+
+    public function test_a_subscription_price_follows_the_deal_discount(): void
+    {
+        $deal = Deal::createWithItems($this->createCustomer(), [['bundle' => $this->subscriptionBundle('מנוי תשפ"ז')]], discountPercent: 10);
+
+        $this->assertEquals(4320, (float) $deal->subscription->agreed_price);
+
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
+            ->set('discountPercent', '20')->call('saveDetails')->assertHasNoErrors();
+
+        $this->assertEquals(3840, (float) $deal->fresh()->subscription->agreed_price);
+        $this->assertEquals(3840, (float) $deal->fresh()->agreed_amount);
+    }
+
     public function test_the_items_field_renders_a_table_in_quotes_order_forms_and_contracts(): void
     {
         $deal = Deal::createWithItems($this->createCustomer(), [

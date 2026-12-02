@@ -55,6 +55,8 @@ class DocumentLinkedFields
         'deal.price' => 'מחיר העסקה (כולל ש"ח, ובמחיר לפי תלמידות: מחיר לתלמידה וסה"כ)',
         'deal.students_count' => 'מספר תלמידות',
         'deal.price_per_student' => 'מחיר לתלמידה',
+        'deal.discount_percent' => 'אחוז הנחה',
+        'deal.amount_before_discount' => 'סכום לפני הנחה',
         'deal.class_tier' => 'מספר כיתות (לפיו המחיר)',
         'deal.list_price' => 'מחיר מחירון',
         'deal.discount' => 'הנחה (מחיר מחירון פחות הסכום המוסכם)',
@@ -233,6 +235,8 @@ class DocumentLinkedFields
             'deal.price' => self::priceText($deal),
             'deal.students_count' => $deal->students_count === null ? null : (string) $deal->students_count,
             'deal.price_per_student' => self::money($deal->price_per_student),
+            'deal.discount_percent' => $deal->hasDiscount() ? $deal->discountLabel() : null,
+            'deal.amount_before_discount' => self::money($deal->amountBeforeDiscount()),
             'deal.class_tier' => $deal->class_tier ? (\App\Models\Program::CLASS_TIERS[$deal->class_tier] ?? $deal->class_tier) : null,
             'deal.list_price' => self::money($listPrice),
             'deal.discount' => $listPrice !== null && (float) $listPrice > (float) $deal->agreed_amount
@@ -294,10 +298,10 @@ class DocumentLinkedFields
             // Priced per student: the amount follows the new count while it may still change.
             $amount = Deal::perStudentAmount((int) $value, $deal->price_per_student);
 
-            if ($amount > 0 && abs($amount - (float) $deal->agreed_amount) >= 0.005
+            if ($amount > 0 && abs($amount - $deal->amountBeforeDiscount()) >= 0.005
                 && ! $deal->amountLockReason() && $deal->items()->count() <= 1) {
                 $deal->items()->first()?->update(['amount' => $amount]);
-                $deal->update(['agreed_amount' => $amount]);
+                $deal->update(['agreed_amount' => Deal::afterDiscount($amount, $deal->discount_percent)]);
             }
         }
     }
@@ -458,11 +462,17 @@ class DocumentLinkedFields
             return null;
         }
 
+        // With a discount: the price before it, then "בניכוי X% הנחה: <after> ש"ח".
+        $discount = $deal->hasDiscount()
+            ? ', בניכוי '.$deal->discountLabel()." הנחה: {$total} ש\"ח"
+            : '';
+        $before = $deal->hasDiscount() ? self::money($deal->amountBeforeDiscount()) : $total;
+
         if (! $deal->isPricedPerStudent()) {
-            return "{$total} ש\"ח";
+            return "{$before} ש\"ח{$discount}";
         }
 
-        return self::money($deal->price_per_student)." ש\"ח לתלמידה בהתאם למספר התלמידות, סה\"כ {$total} ש\"ח";
+        return self::money($deal->price_per_student)." ש\"ח לתלמידה בהתאם למספר התלמידות, סה\"כ {$before} ש\"ח{$discount}";
     }
 
     private static function money(mixed $amount): ?string

@@ -76,6 +76,9 @@ class extends Component
 
     public string $pricePerStudent = '';
 
+    /** Discount percent (2026-12-02) — agreedAmount above is the price before it. */
+    public string $discountPercent = '';
+
     public string $paymentMethodId = '';
 
     /** FR-8.19 conflict error — a friendly banner, not a silent overwrite. */
@@ -284,7 +287,9 @@ class extends Component
     {
         $this->loadedVersion = $this->deal->version;
         $this->selectedStatusId = (string) $this->deal->status_id;
-        $this->agreedAmount = (string) $this->deal->agreed_amount;
+        // The amount field is the price before the discount; the deal keeps the one after it.
+        $this->agreedAmount = (string) $this->deal->amountBeforeDiscount();
+        $this->discountPercent = $this->deal->hasDiscount() ? rtrim($this->deal->discountLabel(), '%') : '';
         $this->specialRequest = (string) $this->deal->special_request;
         $this->orderPurpose = (string) $this->deal->order_purpose;
         $this->isPastDeal = (bool) $this->deal->is_past_deal;
@@ -346,32 +351,38 @@ class extends Component
             'isPastDeal' => ['boolean'],
             'paymentMethodId' => ['nullable', 'exists:payment_methods,id'],
             'studentsCount' => ['nullable', 'integer', 'min:0'],
-        ], [], ['agreedAmount' => 'סכום מוסכם', 'studentsCount' => 'מספר תלמידות', 'orderPurpose' => 'מטרת ההזמנה']);
+            'discountPercent' => ['nullable', 'numeric', 'min:0', 'lt:100'],
+        ], [], ['agreedAmount' => 'סכום מוסכם', 'studentsCount' => 'מספר תלמידות', 'orderPurpose' => 'מטרת ההזמנה', 'discountPercent' => 'אחוז הנחה']);
 
         $lockReason = $this->deal->amountLockReason();
+        $discountPercent = (float) $data['discountPercent'] > 0 ? round((float) $data['discountPercent'], 2) : null;
 
-        $amountChanged = abs((float) $data['agreedAmount'] - (float) $this->deal->agreed_amount) >= 0.005;
+        // agreedAmount is the price before the discount — the lines' sum.
+        $grossChanged = abs((float) $data['agreedAmount'] - $this->deal->amountBeforeDiscount()) >= 0.005;
+        $discountChanged = abs((float) $discountPercent - (float) $this->deal->discount_percent) >= 0.005;
+        $agreed = Deal::afterDiscount($data['agreedAmount'], $discountPercent);
 
-        if ($lockReason && $amountChanged) {
-            $this->addError('agreedAmount', $lockReason);
+        if ($lockReason && ($grossChanged || $discountChanged)) {
+            $this->addError($grossChanged ? 'agreedAmount' : 'discountPercent', $lockReason);
 
             return;
         }
 
         // With several lines the amount is their sum — changed through the lines.
-        if ($amountChanged && $this->deal->items->count() > 1) {
+        if ($grossChanged && $this->deal->items->count() > 1) {
             $this->addError('agreedAmount', 'בעסקה כמה תוכניות — הסכום הוא סכום השורות, ומשנים אותו בעריכת התוכניות בעסקה.');
 
             return;
         }
 
         try {
-            if ($amountChanged && $this->deal->items->count() === 1) {
+            if ($grossChanged && $this->deal->items->count() === 1) {
                 $this->deal->items->first()->update(['amount' => $data['agreedAmount']]);
             }
 
             $this->deal->updateDetailsWithLock($this->loadedVersion, [
-                'agreed_amount' => $data['agreedAmount'],
+                'agreed_amount' => $agreed,
+                'discount_percent' => $discountPercent,
                 'special_request' => $data['specialRequest'] ?: null,
                 'order_purpose' => trim((string) $data['orderPurpose']) ?: null,
                 'is_past_deal' => (bool) $data['isPastDeal'],
@@ -385,7 +396,11 @@ class extends Component
             return;
         }
 
-        $activityLogger->log('deal.updated', "עודכנו פרטי עסקה #{$this->deal->id}", [
+        if ($grossChanged || $discountChanged) {
+            $this->deal->refresh()->syncSubscriptionPrice();
+        }
+
+        $activityLogger->log('deal.updated', "עודכנו פרטי עסקה #{$this->deal->id}".($discountChanged ? ($discountPercent ? " — הנחה {$this->deal->discountLabel()}" : ' — ההנחה הוסרה') : ''), [
             'deal_id' => $this->deal->id, 'customer_id' => $this->deal->customer_id,
         ]);
 
@@ -1390,6 +1405,13 @@ class extends Component
             ->get();
     }
 
+    /** Was subscribed and isn't now — highlighted as eligible for a discount. */
+    #[Computed]
+    public function isFormerSubscriber(): bool
+    {
+        return $this->deal->customer->isFormerSubscriber();
+    }
+
     /** The deal's contacts with an email — who a payment link can go to. */
     #[Computed]
     public function linkRecipients()
@@ -1632,8 +1654,13 @@ class extends Component
                                     </tr>
                                 @endforeach
                             </tbody>
-                            @if ($deal->items->count() > 1)
-                                <tfoot><tr><td>סה״כ</td><td></td><td class="ltr-num">₪{{ number_format((float) $deal->agreed_amount, 0) }}</td></tr></tfoot>
+                            @if ($deal->items->count() > 1 || $deal->hasDiscount())
+                                <tfoot>
+                                    @if ($deal->hasDiscount())
+                                        <tr><td>הנחה {{ $deal->discountLabel() }}</td><td></td><td class="ltr-num">-₪{{ number_format($deal->discountAmount(), 0) }}</td></tr>
+                                    @endif
+                                    <tr><td>סה״כ</td><td></td><td class="ltr-num">₪{{ number_format((float) $deal->agreed_amount, 0) }}</td></tr>
+                                </tfoot>
                             @endif
                         </table>
                     </div>
@@ -1654,6 +1681,17 @@ class extends Component
                         @if ($amountLockReason) <div style="color: var(--color-text-secondary); font-size: var(--fs-caption); margin-top: 4px;">{{ $amountLockReason }}</div> @endif
                         @error('agreedAmount') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                     </div>
+                    <div>
+                        <label for="discountPercent">אחוז הנחה</label>
+                        <input type="text" id="discountPercent" wire:model.live.debounce.400ms="discountPercent" class="ltr-num" dir="ltr" inputmode="decimal" placeholder="0" @disabled($deal->amountLockReason())>
+                        @error('discountPercent') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                        @if (is_numeric($discountPercent) && (float) $discountPercent > 0 && (float) $discountPercent < 100 && is_numeric($agreedAmount))
+                            <div style="font-size: var(--fs-caption); margin-top: 4px;">אחרי הנחה: <strong class="ltr-num">₪{{ number_format(\App\Models\Deal::afterDiscount($agreedAmount, $discountPercent), 2) }}</strong></div>
+                        @endif
+                    </div>
+                    @if ($this->isFormerSubscriber)
+                        <div class="full"><span class="badge badge-warning" style="font-size: var(--fs-small); padding: 4px 10px;">מנויה לשעבר — זכאית לאחוז הנחה</span></div>
+                    @endif
                     <div>
                         <label for="paymentMethodId">אמצעי תשלום מתוכנן</label>
                         <select id="paymentMethodId" wire:model="paymentMethodId">
@@ -1982,7 +2020,7 @@ class extends Component
 
 
         <div class="pay-summary">
-            <div class="cell"><div class="k">סכום עסקה</div><div class="v ltr-num">₪{{ number_format((float) $deal->agreed_amount, 0) }}</div></div>
+            <div class="cell"><div class="k">סכום עסקה{{ $deal->hasDiscount() ? ' (אחרי '.$deal->discountLabel().' הנחה)' : '' }}</div><div class="v ltr-num">₪{{ number_format((float) $deal->agreed_amount, 0) }}</div></div>
             @if ($credited > 0)
                 @php $issuedCredit = $deal->issuedCreditTotal(); @endphp
                 <div class="cell"><div class="k">זוכה{{ $issuedCredit <= 0 ? ' (חשבונית הזיכוי טרם הופקה)' : ($issuedCredit < $credited - 0.005 ? ' (חשבונית זיכוי הופקה על ₪'.number_format($issuedCredit, 0).')' : '') }}</div><div class="v ltr-num">₪{{ number_format($credited, 0) }}</div></div>

@@ -29,7 +29,7 @@ use RuntimeException;
  * optimistic locking on `version` (FR-8.19).
  */
 #[Fillable([
-    'customer_id', 'program_id', 'bundle_id', 'status_id', 'agreed_amount', 'students_count', 'price_per_student',
+    'customer_id', 'program_id', 'bundle_id', 'status_id', 'agreed_amount', 'students_count', 'price_per_student', 'discount_percent',
     'program_price_snapshot', 'bundle_price_snapshot', 'class_tier', 'program_name_snapshot', 'bundle_name_snapshot',
     'payment_method_id', 'special_request', 'order_purpose', 'is_past_deal', 'purchased_at', 'completed_at', 'version',
 ])]
@@ -67,6 +67,7 @@ class Deal extends Model
         return [
             'agreed_amount' => 'decimal:2',
             'price_per_student' => 'decimal:2',
+            'discount_percent' => 'decimal:2',
             'program_price_snapshot' => 'decimal:2',
             'bundle_price_snapshot' => 'decimal:2',
             'purchased_at' => 'datetime',
@@ -367,7 +368,10 @@ class Deal extends Model
         ?int $paymentMethodId = null,
         ?\DateTimeInterface $purchasedAt = null,
         ?string $classTier = null,
+        ?float $discountPercent = null,
     ): self {
+        $discountPercent = (float) $discountPercent > 0 ? round((float) $discountPercent, 2) : null;
+
         // Prices by classes per grade (2026-11-24): the tier picked in the
         // new-deal window, else the one from the customer's school.
         $classTier = array_key_exists((string) $classTier, Program::CLASS_TIERS)
@@ -398,11 +402,12 @@ class Deal extends Model
             ['is_active' => true, 'sort_order' => 1],
         );
 
-        $deal = DB::transaction(function () use ($customer, $lines, $classTier, $status, $paymentMethodId, $specialRequest, $purchasedAt) {
+        $deal = DB::transaction(function () use ($customer, $lines, $classTier, $status, $paymentMethodId, $specialRequest, $purchasedAt, $discountPercent) {
             $deal = self::create([
                 'customer_id' => $customer->id,
                 'status_id' => $status->id,
-                'agreed_amount' => round(array_sum(array_column($lines, 'amount')), 2),
+                'agreed_amount' => self::afterDiscount(array_sum(array_column($lines, 'amount')), $discountPercent),
+                'discount_percent' => $discountPercent,
                 'class_tier' => $classTier,
                 'payment_method_id' => $paymentMethodId,
                 'special_request' => $specialRequest,
@@ -413,7 +418,7 @@ class Deal extends Model
             $deal->writeItems($lines);
 
             if ($subscriptionLine = collect($lines)->first(fn ($line) => $line['bundle']?->is_subscription_type)) {
-                $deal->openSubscriptionIfApplicable($subscriptionLine['bundle'], $subscriptionLine['amount']);
+                $deal->openSubscriptionIfApplicable($subscriptionLine['bundle'], self::afterDiscount($subscriptionLine['amount'], $discountPercent));
             }
 
             return $deal;
@@ -609,12 +614,15 @@ class Deal extends Model
 
         DB::transaction(function () use ($expectedVersion, $lines) {
             $this->updateDetailsWithLock($expectedVersion, [
-                'agreed_amount' => round(array_sum(array_column($lines, 'amount')), 2),
+                'agreed_amount' => self::afterDiscount(array_sum(array_column($lines, 'amount')), $this->discount_percent),
             ] + self::primaryItemColumns($lines[0]));
 
             $this->items()->delete();
             $this->writeItems($lines);
         });
+
+        $this->unsetRelation('items');
+        $this->syncSubscriptionPrice();
 
         foreach ($lines as $line) {
             if ($line['program'] && ! $oldProgramIds->contains($line['program']->id)) {
@@ -880,6 +888,84 @@ class Deal extends Model
         $this->refresh();
         // A query update fires no model event: the handling tasks follow here.
         \App\Services\DealTasks::sync($this);
+    }
+
+    /**
+     * The price before the deal's discount (2026-12-02) — its lines' sum.
+     * agreed_amount is after the discount (afterDiscount()).
+     */
+    public function amountBeforeDiscount(): float
+    {
+        $this->loadMissing('items');
+
+        return $this->items->isNotEmpty() ? round((float) $this->items->sum('amount'), 2) : (float) $this->agreed_amount;
+    }
+
+    public function hasDiscount(): bool
+    {
+        return (float) $this->discount_percent > 0;
+    }
+
+    /** The discount in shekels — before minus after. */
+    public function discountAmount(): float
+    {
+        return $this->hasDiscount() ? round($this->amountBeforeDiscount() - (float) $this->agreed_amount, 2) : 0.0;
+    }
+
+    /** $amount less $percent %. */
+    public static function afterDiscount(float|string $amount, float|string|null $percent): float
+    {
+        return round((float) $amount * (1 - (float) $percent / 100), 2);
+    }
+
+    /**
+     * The subscription's agreed price follows its line after the deal's
+     * discount — called when the amount or the discount changes.
+     */
+    public function syncSubscriptionPrice(): void
+    {
+        $line = $this->items()->get()->first(fn ($item) => $item->isSubscriptionBundle());
+        $subscription = $this->subscription;
+
+        if ($line && $subscription) {
+            $price = self::afterDiscount($line->amount, $this->discount_percent);
+
+            if (abs($price - (float) $subscription->agreed_price) >= 0.005) {
+                $subscription->update(['agreed_price' => $price]);
+            }
+        }
+    }
+
+    /** "10%" / "12.5%". */
+    public function discountLabel(): string
+    {
+        return rtrim(rtrim(number_format((float) $this->discount_percent, 2, '.', ''), '0'), '.').'%';
+    }
+
+    /**
+     * The invoice's lines: one per program/bundle sold at its price, then —
+     * with a discount — a negative "הנחה X%" line, so they add up to the
+     * agreed amount. Lines that don't add up (shouldn't happen) fall back to one.
+     *
+     * @return list<array{description: string, amount: float}>
+     */
+    public function invoiceLines(?string $suffix = null): array
+    {
+        $label = fn (string $item) => $suffix ? "{$item} — {$suffix}" : $item;
+        $items = $this->items->filter(fn ($item) => (float) $item->amount > 0);
+        $discount = $this->discountAmount();
+
+        if ($items->isEmpty() || abs((float) $items->sum('amount') - $discount - (float) $this->agreed_amount) >= 0.005) {
+            return [['description' => $label($this->itemsLabel()), 'amount' => (float) $this->agreed_amount]];
+        }
+
+        $lines = $items->map(fn ($item) => ['description' => $label($item->name_snapshot), 'amount' => (float) $item->amount])->values()->all();
+
+        if ($discount > 0) {
+            $lines[] = ['description' => 'הנחה '.$this->discountLabel(), 'amount' => -$discount];
+        }
+
+        return $lines;
     }
 
     /** Priced by number of students: the agreed amount is students × price per student. */

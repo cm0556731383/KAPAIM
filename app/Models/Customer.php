@@ -107,6 +107,15 @@ class Customer extends Model
     }
 
     /**
+     * Was subscribed and isn't now — eligible for a discount on a new deal
+     * (2026-12-02), shown highlighted on the deal card and new-deal form.
+     */
+    public function isFormerSubscriber(): bool
+    {
+        return self::whereKey($this->id)->formerSubscribers()->exists();
+    }
+
+    /**
      * FR-2.17: "מנוי פעיל" everywhere the customer is shown — a badge check
      * should always go through this (status-based), never through mere row
      * existence, so a cancelled/ended subscription correctly falls off.
