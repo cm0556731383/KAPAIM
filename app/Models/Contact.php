@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
@@ -64,6 +65,31 @@ class Contact extends Model
     public function scopeReceivesGeneralMail($query)
     {
         return $query->where(fn ($q) => $q->where('is_accounting_contact', false)->orWhere('is_primary', true));
+    }
+
+    /**
+     * Deals this contact was unticked from on its edit form (2026-12-02) —
+     * otherwise a contact belongs to every deal of its customer, new ones
+     * included, and gets that deal's mail.
+     */
+    public function excludedDeals(): BelongsToMany
+    {
+        return $this->belongsToMany(Deal::class, 'contact_deal_exclusions')->withTimestamps();
+    }
+
+    /** Contacts that belong to this deal — see excludedDeals(). */
+    public function scopeForDeal($query, Deal|int $deal)
+    {
+        $dealId = $deal instanceof Deal ? $deal->id : $deal;
+
+        return $query->whereDoesntHave('excludedDeals', fn ($q) => $q->where('deals.id', $dealId));
+    }
+
+    public function belongsToDeal(Deal|int $deal): bool
+    {
+        $dealId = $deal instanceof Deal ? $deal->id : $deal;
+
+        return ! $this->excludedDeals()->where('deals.id', $dealId)->exists();
     }
 
     public function school(): BelongsTo

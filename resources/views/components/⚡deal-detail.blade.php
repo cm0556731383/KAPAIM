@@ -1347,11 +1347,11 @@ class extends Component
             ->get();
     }
 
-    /** The customer's contacts with an email — who a payment link can go to. */
+    /** The deal's contacts with an email — who a payment link can go to. */
     #[Computed]
     public function linkRecipients()
     {
-        return $this->deal->customer->contacts()->whereNotNull('email')->where('email', '!=', '')->orderByDesc('is_accounting_contact')->orderByDesc('is_primary')->get();
+        return $this->deal->customer->contacts()->forDeal($this->deal)->whereNotNull('email')->where('email', '!=', '')->orderByDesc('is_accounting_contact')->orderByDesc('is_primary')->get();
     }
 
     #[Computed]

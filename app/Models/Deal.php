@@ -161,13 +161,14 @@ class Deal extends Model
      * Who SUMIT's documents (invoices, credit notes, receipts) go to — every
      * accounting contact with an email (business owner, 2026-11-18: all of
      * them, not only the first); with none, the first primary contact with
-     * an email. One entry per address, oldest contact first.
+     * an email. One entry per address, oldest contact first. Only contacts
+     * that belong to this deal (Contact::scopeForDeal()).
      *
      * @return \Illuminate\Support\Collection<int, Contact>
      */
     public function billingContacts(): \Illuminate\Support\Collection
     {
-        $contacts = Contact::where('customer_id', $this->customer_id)->orderBy('id')->get()
+        $contacts = Contact::where('customer_id', $this->customer_id)->forDeal($this)->orderBy('id')->get()
             ->filter(fn (Contact $c) => filled($c->email) && filter_var(trim($c->email), FILTER_VALIDATE_EMAIL))
             ->unique(fn (Contact $c) => mb_strtolower(trim($c->email)));
 

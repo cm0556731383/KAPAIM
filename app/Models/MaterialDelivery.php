@@ -100,15 +100,27 @@ class MaterialDelivery extends Model
         return self::BADGE_CLASSES[$statusName ?? ''] ?? 'badge-neutral';
     }
 
+    /** The customer's latest deal that sold this program (directly or in a bundle) — the one its materials belong to. */
+    public static function dealFor(Customer $customer, Program $program): ?Deal
+    {
+        $bundleIds = $program->bundles()->pluck('bundles.id')->map(fn ($id) => (int) $id);
+
+        return Deal::where('customer_id', $customer->id)->with('items')->orderByDesc('id')->get()
+            ->first(fn (Deal $deal) => $deal->programIds()->contains($program->id)
+                || Bundle::withIncludedIds($deal->bundleIds())->intersect($bundleIds)->isNotEmpty());
+    }
+
     /**
      * FR-5.4: the customer's primary contacts with a non-empty email — the
      * caller (⚡customer-detail.blade.php) loads this into the send form as
      * the starting point, which the user may then freely add/remove for this
      * one send without ever touching contacts.is_primary (FR-5.5).
      */
-    public static function defaultRecipients(Customer $customer): Collection
+    public static function defaultRecipients(Customer $customer, ?Deal $deal = null): Collection
     {
+        // With the program's deal known: only contacts that belong to it.
         return Contact::where('customer_id', $customer->id)
+            ->when($deal, fn ($q) => $q->forDeal($deal))
             ->where('is_primary', true)
             ->whereNotNull('email')
             ->where('email', '!=', '')
@@ -289,7 +301,7 @@ class MaterialDelivery extends Model
 
         // FR-5.8: best-effort — attach the relevant deal's id if one exists
         // for this exact customer+program, but never require it.
-        $deal = Deal::where('customer_id', $customer->id)->withItem($program)->latest('id')->first();
+        $deal = self::dealFor($customer, $program);
 
         $activityLogger->log(
             'material_delivery.sent',

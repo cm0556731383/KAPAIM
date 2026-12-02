@@ -1425,7 +1425,7 @@ class Document extends Model
             ->unique('email')->values()->all();
 
         if (empty($recipients)) {
-            $recipients = Contact::where('customer_id', $deal->customer_id)->where('is_primary', true)->get()
+            $recipients = Contact::where('customer_id', $deal->customer_id)->forDeal($deal)->where('is_primary', true)->get()
                 ->filter(fn (Contact $c) => filled($c->email))
                 ->map(fn (Contact $c) => ['contact_id' => $c->id, 'name' => $c->name, 'email' => $c->email])
                 ->values()->all();
@@ -1595,7 +1595,8 @@ class Document extends Model
             return new Collection($this->deal->billingContacts()->all());
         }
 
-        return Contact::where('customer_id', $this->deal->customer_id)->where('is_primary', true)->get();
+        // Only contacts that belong to this deal (Contact::scopeForDeal()).
+        return Contact::where('customer_id', $this->deal->customer_id)->forDeal($this->deal)->where('is_primary', true)->get();
     }
 
     /** Who the document is with — the customer's school, or an expense invoice's supplier. */

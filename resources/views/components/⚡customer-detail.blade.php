@@ -106,6 +106,9 @@ class extends Component
     public bool $contactIsAccountingContact = false;
     public ?int $editingContactId = null;
 
+    /** Deals the contact being edited belongs to (ticked) — see Contact::excludedDeals(). */
+    public array $contactDealIds = [];
+
     /** The new contact's email found in Smove, awaiting approval to match (SmoveContactMatch::find()). */
     public array $contactSmoveMatch = [];
 
@@ -372,6 +375,24 @@ class extends Component
     {
         $this->resetErrorBag(['materialsSubject', 'materialsBody', 'materialsHtmlFile']);
         $this->resetMaterialsWording();
+    }
+
+    /**
+     * Picking the program: the default recipients become the primary
+     * contacts that belong to that program's deal (Contact::excludedDeals()).
+     * Recipients added by hand for this send stay.
+     */
+    public function updatedMaterialsProgramId(): void
+    {
+        $program = $this->materialsProgramId ? Program::find((int) $this->materialsProgramId) : null;
+        $deal = $program ? MaterialDelivery::dealFor($this->customer, $program) : null;
+
+        $this->materialsRecipients = MaterialDelivery::defaultRecipients($this->customer, $deal)
+            ->map(fn (Contact $contact) => ['contact_id' => $contact->id, 'name' => $contact->name, 'email' => $contact->email])
+            ->concat(collect($this->materialsRecipients)->whereNull('contact_id'))
+            ->unique(fn (array $r) => mb_strtolower(trim($r['email'])))
+            ->values()
+            ->all();
     }
 
     /** Picking another template replaces this send's wording with it. */
@@ -691,6 +712,28 @@ class extends Component
         $this->contactEmailSecondary = (string) $contact->email_secondary;
         $this->contactIsPrimary = $contact->is_primary;
         $this->contactIsAccountingContact = $contact->is_accounting_contact;
+        $excluded = $contact->excludedDeals()->pluck('deals.id')->map(fn ($id) => (int) $id);
+        $this->contactDealIds = $this->deals->pluck('id')->map(fn ($id) => (int) $id)->diff($excluded)->map(fn ($id) => (string) $id)->values()->all();
+    }
+
+    /** Unticked deals of the contact's edit form: their mail no longer goes to this contact. */
+    private function saveContactDeals(Contact $contact): void
+    {
+        $dealIds = $this->customer->deals()->pluck('id')->map(fn ($id) => (int) $id);
+        $ticked = collect($this->contactDealIds)->map(fn ($id) => (int) $id);
+        $excluded = $dealIds->diff($ticked)->values()->all();
+        $before = $contact->excludedDeals()->pluck('deals.id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+
+        $contact->excludedDeals()->sync($excluded);
+        unset($this->contactExclusions);
+
+        if ($before !== collect($excluded)->sort()->values()->all()) {
+            $labels = fn (array $ids) => $this->deals->whereIn('id', $ids)->map(fn (Deal $d) => $d->itemsLabel())->implode(', ');
+            app(ActivityLogger::class)->log('contact.deals_updated', "עודכנו העסקאות של איש הקשר \"{$contact->name}\"".($excluded ? ' — לא משויך ל: '.$labels($excluded) : ' — משויך לכל העסקאות'), [
+                'customer_id' => $this->customer->id, 'school_id' => $contact->school_id,
+                'metadata' => ['contact_id' => $contact->id, 'excluded_deal_ids' => $excluded],
+            ]);
+        }
     }
 
     /**
@@ -736,6 +779,7 @@ class extends Component
         }
 
         $contact->update($data);
+        $this->saveContactDeals($contact);
 
         foreach ($shared as $copy) {
             $copy->update($personal);
@@ -1580,8 +1624,19 @@ class extends Component
         $this->reset([
             'editingContactId', 'contactName', 'contactRole', 'contactPhone',
             'contactPhoneSecondary', 'contactEmail', 'contactEmailSecondary',
-            'contactIsPrimary', 'contactIsAccountingContact',
+            'contactIsPrimary', 'contactIsAccountingContact', 'contactDealIds',
         ]);
+    }
+
+    /** contact id → ids of the deals it was unticked from. */
+    #[Computed]
+    public function contactExclusions()
+    {
+        return \Illuminate\Support\Facades\DB::table('contact_deal_exclusions')
+            ->whereIn('contact_id', $this->contacts->pluck('id'))
+            ->get(['contact_id', 'deal_id'])
+            ->groupBy('contact_id')
+            ->map(fn ($rows) => $rows->pluck('deal_id')->map(fn ($id) => (int) $id));
     }
 
     #[Computed]
@@ -1888,6 +1943,16 @@ class extends Component
                                         <span class="checkbox-row"><input type="checkbox" id="contactIsPrimary" wire:model="contactIsPrimary"><label for="contactIsPrimary" style="margin:0">איש קשר ראשי</label></span>
                                         <span class="checkbox-row"><input type="checkbox" id="contactIsAccountingContact" wire:model="contactIsAccountingContact"><label for="contactIsAccountingContact" style="margin:0">גורם חשבונאי</label></span>
                                     </div>
+                                    @if ($this->deals->isNotEmpty())
+                                        <div class="full">
+                                            <label>עסקאות</label>
+                                            <div style="display:flex; flex-direction:column; gap:4px">
+                                                @foreach ($this->deals as $deal)
+                                                    <span class="checkbox-row"><input type="checkbox" id="contactDeal{{ $deal->id }}" value="{{ $deal->id }}" wire:model="contactDealIds"><label for="contactDeal{{ $deal->id }}" style="margin:0">{{ $deal->itemsLabel() }} · <span class="ltr-num">{{ $deal->purchased_at->format('d/m/Y') }}</span></label></span>
+                                                @endforeach
+                                            </div>
+                                        </div>
+                                    @endif
                                     <div class="full" style="display:flex; gap:var(--sp-sm)">
                                         <button type="submit" class="btn btn-primary btn-sm">שמירת איש קשר</button>
                                         <button type="button" class="btn btn-ghost btn-sm" wire:click="cancelContactEdit">ביטול</button>
@@ -1904,6 +1969,8 @@ class extends Component
                                     <div class="actions">
                                         @if ($contact->is_primary)<span class="badge badge-primary">ראשי</span>@endif
                                         @if ($contact->is_accounting_contact)<span class="badge badge-neutral">חשבונאי</span>@endif
+                                        @php $contactDeals = $this->deals->whereNotIn('id', $this->contactExclusions->get($contact->id, collect())->all()); @endphp
+                                        @if ($contactDeals->count() < $this->deals->count())<span class="badge badge-warning" title="{{ $contactDeals->map(fn ($d) => $d->itemsLabel())->implode(', ') ?: 'אף עסקה' }}">{{ $contactDeals->count() }} מתוך {{ $this->deals->count() }} עסקאות</span>@endif
                                         @if ($contact->smove_contact_id)<span class="badge badge-success" title="נמצא ברשימת התפוצה ב־Smove (לפי כתובת הדוא״ל)">Smove</span>@endif
                                         <button type="button" class="btn btn-ghost btn-sm" wire:click="editContact({{ $contact->id }})">עריכה</button>
                                     </div>
@@ -2315,7 +2382,7 @@ class extends Component
                 <form wire:submit="sendMaterials" class="form-grid">
                     <div class="full">
                         <label for="materialsProgramId">תוכנית</label>
-                        <select id="materialsProgramId" wire:model="materialsProgramId">
+                        <select id="materialsProgramId" wire:model.live="materialsProgramId">
                             <option value="">{{ match (true) {
                                 $this->materialsPrograms->isNotEmpty() => 'בחרו תוכנית',
                                 $this->materialsProgramsAwaitingContract->isNotEmpty() => 'אין תוכנית עם חוזה חתום',
