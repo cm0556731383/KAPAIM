@@ -505,6 +505,113 @@ class ExternalIntegrationsTest extends TestCase
         $this->assertTrue(collect(Http::recorded())->slice($sentBefore)->every(fn ($pair) => $pair[0]->method() === 'GET'));
     }
 
+    /** Smove caps a page at 100 whatever itemsPerPage asks: a full page of 100 must not look like the last one. */
+    public function test_smove_link_contacts_reads_past_the_first_page_of_100(): void
+    {
+        ExternalIntegrationSetting::create(['system' => 'smove', 'is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);
+        $customer = $this->createCustomer();
+        $contact = $customer->contacts()->sole();
+        $members = collect(range(1, 129))->map(fn ($i) => ['id' => 9000 + $i, 'email' => "m{$i}@example.com", 'canReceiveEmails' => true])->all();
+        $members[128] = ['id' => 9999, 'email' => $contact->email, 'canReceiveEmails' => true];
+
+        Http::fake(function ($request) use ($members) {
+            if (str_contains($request->url(), '/Lists/111/Contacts')) {
+                parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+
+                return Http::response(array_slice($members, ((int) $query['page'] - 1) * 100, 100), 200);
+            }
+
+            return Http::response(['id' => 'ext-123'], 200);
+        });
+
+        $this->artisan('smove:link-contacts')->assertSuccessful();
+
+        $this->assertSame(9999, (int) $contact->fresh()->smove_contact_id);
+    }
+
+    public function test_editing_a_contacts_email_pushes_it_to_smove_and_keeps_the_mark(): void
+    {
+        ExternalIntegrationSetting::create(['system' => 'smove', 'is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);
+        Http::fake(['rest.smoove.io/*' => Http::response(['id' => 7100], 200)]);
+
+        $customer = $this->createCustomer();
+        $contact = $customer->contacts()->sole();
+        $this->assertSame(7100, (int) $contact->fresh()->smove_contact_id);
+        $oldEmail = $contact->email;
+        $sentBefore = collect(Http::recorded())->count();
+
+        Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $customer])
+            ->call('editContact', $contact->id)
+            ->set('contactEmail', 'new-address@example.com')
+            ->call('updateContact')
+            ->assertHasNoErrors();
+
+        $pushed = collect(Http::recorded())->slice($sentBefore)->map(fn ($pair) => $pair[0]->data());
+        $this->assertSame(['new-address@example.com'], $pushed->filter(fn ($d) => isset($d['lists_ToSubscribe']))->pluck('email')->values()->all());
+        // Nothing here uses the old address any more: it leaves the list.
+        $this->assertSame([mb_strtolower($oldEmail)], $pushed->filter(fn ($d) => isset($d['lists_ToUnsubscribe']))->pluck('email')->values()->all());
+        $this->assertSame(7100, (int) $contact->fresh()->smove_contact_id);
+    }
+
+    public function test_a_changed_email_still_used_elsewhere_stays_on_the_smove_list(): void
+    {
+        ExternalIntegrationSetting::create(['system' => 'smove', 'is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);
+        Http::fake(['rest.smoove.io/*' => Http::response(['id' => 7100], 200)]);
+
+        $customer = $this->createCustomer();
+        $contact = $customer->contacts()->sole();
+        // The same person, as a second contact of this customer.
+        Contact::create(['school_id' => $customer->school_id, 'customer_id' => $customer->id, 'name' => 'אותה אחת', 'email' => $contact->email]);
+        $sentBefore = collect(Http::recorded())->count();
+
+        Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $customer])
+            ->call('editContact', $contact->id)
+            ->set('contactEmail', 'new-address@example.com')
+            ->call('updateContact')
+            ->assertHasNoErrors();
+
+        $this->assertFalse(collect(Http::recorded())->slice($sentBefore)->contains(fn ($pair) => isset($pair[0]->data()['lists_ToUnsubscribe'])));
+    }
+
+    public function test_editing_a_contacts_name_pushes_it_to_smove(): void
+    {
+        ExternalIntegrationSetting::create(['system' => 'smove', 'is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);
+        Http::fake(['rest.smoove.io/*' => Http::response(['id' => 7100], 200)]);
+
+        $customer = $this->createCustomer();
+        $contact = $customer->contacts()->sole();
+        $sentBefore = collect(Http::recorded())->count();
+
+        Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $customer])
+            ->call('editContact', $contact->id)
+            ->set('contactName', 'שם אחר')
+            ->call('updateContact')
+            ->assertHasNoErrors();
+
+        $pushed = collect(Http::recorded())->slice($sentBefore)->map(fn ($pair) => $pair[0]->data())->values();
+        $this->assertCount(1, $pushed);
+        $this->assertSame([$contact->email, 'שם אחר'], [$pushed[0]['email'], $pushed[0]['firstName']]);
+        $this->assertArrayNotHasKey('lists_ToUnsubscribe', $pushed[0]);
+    }
+
+    public function test_editing_only_a_contacts_phone_sends_nothing_to_smove(): void
+    {
+        ExternalIntegrationSetting::create(['system' => 'smove', 'is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);
+        Http::fake(['rest.smoove.io/*' => Http::response(['id' => 7100], 200)]);
+
+        $customer = $this->createCustomer();
+        $contact = $customer->contacts()->sole();
+        $sentBefore = collect(Http::recorded())->count();
+
+        Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $customer])
+            ->call('editContact', $contact->id)
+            ->set('contactPhone', '0509999999')
+            ->call('updateContact')
+            ->assertHasNoErrors();
+
+        $this->assertSame($sentBefore, collect(Http::recorded())->count());
+    }
+
     /** Smove keeps one contact per email: a customer leaving the list must not unsubscribe an email another customer on it still uses. */
     public function test_removing_a_customer_keeps_an_email_another_active_customer_shares_subscribed(): void
     {

@@ -138,9 +138,15 @@ class SmoveClient
         $this->assertConfigured();
 
         $contacts = [];
-        $perPage = 500;
+        // Smove caps a page at 100 whatever itemsPerPage asks for — asking for
+        // more made a full page of 100 look like the last one, so everyone past
+        // the first 100 lost the "Smove" mark (2026-12-03). Ask for Smove's cap and
+        // keep reading while pages come back full; stop on an empty page or one
+        // that repeats the page before it (a page number Smove ignores).
+        $perPage = 100;
+        $previous = null;
 
-        for ($page = 1; $page <= 400; $page++) {
+        for ($page = 1; $page <= 2000; $page++) {
             $response = $this->http()->get("/Lists/{$listId}/Contacts", [
                 'page' => $page,
                 'itemsPerPage' => $perPage,
@@ -152,6 +158,12 @@ class SmoveClient
             }
 
             $batch = $response->json() ?? [];
+
+            if ($batch === [] || $batch === $previous) {
+                break;
+            }
+
+            $previous = $batch;
 
             foreach ($batch as $contact) {
                 if (is_array($contact) && filled($contact['email'] ?? null)) {

@@ -781,6 +781,10 @@ class extends Component
             return;
         }
 
+        $oldEmail = (string) $contact->email;
+        $wasOnSmove = (bool) $contact->smove_contact_id;
+        $emailChanged = mb_strtolower(trim($oldEmail)) !== mb_strtolower(trim((string) $data['email']));
+
         $contact->update($data);
         $this->saveContactDeals($contact);
 
@@ -793,11 +797,33 @@ class extends Component
             'metadata' => $shared->isNotEmpty() ? ['shared_contact_ids' => $shared->pluck('id')->all()] : [],
         ]);
 
-        // The synced Smove contact uses the PRIMARY contact's email/name
-        // (see MailingMembership::addCustomer()) — only that one's edits
-        // are relevant to re-push.
-        if ($data['is_primary']) {
+        // A primary contact of a customer not yet on the general list joins
+        // it, with all its contacts (addCustomer()). Otherwise addCustomer()
+        // no-ops for a customer already on it, so an edited name or email
+        // never reached Smove and a new email lost its "Smove" mark
+        // (2026-12-03): push this contact itself when what Smove holds (name,
+        // email) changed. The business owner confirmed (2026-12-03) that an
+        // update doesn't reset a confirmed contact's consent in Smove today.
+        // After an email change the old address leaves the list once nothing
+        // here uses it any more.
+        $onPrimaryList = MailingMembership::where('mailing_list_id', MailingList::primaryList()->id)
+            ->where('customer_id', $this->customer->id)
+            ->where('membership_status', MailingMembership::STATUS_ACTIVE)
+            ->exists();
+
+        if ($data['is_primary'] && ! $onPrimaryList) {
             MailingMembership::addCustomer(MailingList::primaryList(), $this->customer);
+        } elseif ($emailChanged || array_key_exists('name', $personal)) {
+            MailingMembership::syncContact($this->customer, $contact);
+
+            // The same person on other customers: same email, same Smove contact.
+            if ($smoveId = $contact->fresh()->smove_contact_id) {
+                Contact::whereIn('id', $shared->pluck('id'))->update(['smove_contact_id' => $smoveId]);
+            }
+        }
+
+        if ($emailChanged && $wasOnSmove) {
+            MailingMembership::removeEmailIfUnused($oldEmail, ['customer_id' => $this->customer->id, 'contact_id' => $contact->id]);
         }
 
         $this->contactError = null;

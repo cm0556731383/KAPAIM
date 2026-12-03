@@ -316,6 +316,32 @@ class MailingMembership extends Model
      * confirms once and every later local list join (a program, the
      * subscribers list) is purely local.
      */
+    /**
+     * A contact's email was changed (on every customer sharing it — the
+     * shared-contact question in ⚡customer-detail.blade.php): the old address
+     * leaves the Smove list, unless something here still uses it — another
+     * contact, or a lead/supplier on a list (Smove keeps one contact per email).
+     */
+    public static function removeEmailIfUnused(string $email, array $context = []): void
+    {
+        $email = mb_strtolower(trim($email));
+
+        if ($email === '') {
+            return;
+        }
+
+        $sameEmail = fn ($query) => $query->whereRaw('LOWER(TRIM(email)) = ?', [$email]);
+        $active = self::where('membership_status', self::STATUS_ACTIVE);
+
+        if (Contact::where($sameEmail)->exists()
+            || (clone $active)->whereIn('lead_id', Lead::where($sameEmail)->select('id'))->exists()
+            || (clone $active)->whereIn('supplier_id', Supplier::where($sameEmail)->select('id'))->exists()) {
+            return;
+        }
+
+        self::pushToSmove('remove', MailingList::primaryList(), ['email' => $email], $context);
+    }
+
     private static function emailUsedByAnotherActiveCustomer(MailingList $list, Customer $customer, string $email): bool
     {
         $activeCustomers = self::where('mailing_list_id', $list->id)
