@@ -46,6 +46,16 @@ class ActivityLog extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class);
+    }
+
+    public function lead(): BelongsTo
+    {
+        return $this->belongsTo(Lead::class);
+    }
+
     /** How each activity_type reads on screen — the technical key itself is never shown. */
     public const TYPE_LABELS = [
         'app_setting.updated' => 'עדכון הגדרות מערכת',

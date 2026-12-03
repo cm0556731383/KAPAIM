@@ -6,6 +6,7 @@ use App\Models\ActivityLog;
 use App\Models\User;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Central sink every module streams events into (build-plan 01). Call via
@@ -31,6 +32,9 @@ class ActivityLogger
             ? $context['user']
             : auth()->user();
 
+        $related = Arr::only($context, self::RELATED_ENTITY_KEYS);
+        $related['customer_id'] ??= self::customerIdFor($related);
+
         return ActivityLog::create(array_merge(
             [
                 'activity_type' => $activityType,
@@ -39,7 +43,36 @@ class ActivityLogger
                 'occurred_at' => $context['occurred_at'] ?? Carbon::now(),
                 'user_id' => $user instanceof User ? $user->id : null,
             ],
-            Arr::only($context, self::RELATED_ENTITY_KEYS),
+            array_filter($related, fn ($v) => $v !== null),
         ));
+    }
+
+    /**
+     * The customer an entry belongs to when the caller linked only a deal,
+     * document, subscription etc. — so the activity log can show and filter by
+     * customer. Lead entries count only for a lead of an existing customer
+     * (returning customer); a new lead has no customer yet.
+     *
+     * @param  array<string, mixed>  $related
+     */
+    public static function customerIdFor(array $related): ?int
+    {
+        $id = fn (string $table, string $column, $key) => $key
+            ? DB::table($table)->where('id', $key)->value($column)
+            : null;
+
+        $dealCustomer = fn ($dealId) => $id('deals', 'customer_id', $dealId);
+
+        $customerId = $related['customer_id'] ?? null
+            ?: $dealCustomer($related['deal_id'] ?? null)
+            ?: $id('subscriptions', 'customer_id', $related['subscription_id'] ?? null)
+            ?: $id('material_deliveries', 'customer_id', $related['material_delivery_id'] ?? null)
+            ?: $id('tasks', 'customer_id', $related['task_id'] ?? null)
+            ?: $dealCustomer($id('tasks', 'deal_id', $related['task_id'] ?? null))
+            ?: $dealCustomer($id('documents', 'deal_id', $related['document_id'] ?? null))
+            ?: (($related['school_id'] ?? null) ? DB::table('customers')->where('school_id', $related['school_id'])->value('id') : null)
+            ?: $id('leads', 'returning_customer_id', $related['lead_id'] ?? null);
+
+        return $customerId ? (int) $customerId : null;
     }
 }

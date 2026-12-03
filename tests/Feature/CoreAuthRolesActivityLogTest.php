@@ -289,4 +289,36 @@ class CoreAuthRolesActivityLogTest extends TestCase
             ->assertSee($this->owner->name.', משתמשת שלישית')
             ->assertSee('ניקוי — הכל');
     }
+
+    public function test_activity_log_shows_the_customer_and_filters_by_customer_and_type(): void
+    {
+        $logger = app(ActivityLogger::class);
+        $status = \App\Models\StatusDefinition::firstOrCreate(['scope' => 'lead', 'name' => \App\Models\Lead::NEW_STATUS_NAME], ['is_active' => true, 'sort_order' => 1]);
+        $customer = fn (string $name) => \App\Models\Lead::create([
+            'school_id' => \App\Models\School::create(['name' => $name])->id,
+            'assigned_user_id' => $this->owner->id, 'status_id' => $status->id,
+            'email' => 'lead'.random_int(1, 999999).'@example.com',
+        ])->convertToCustomer($logger);
+        $orot = $customer('בית ספר אורות');
+        $tova = $customer('בית ספר טובה');
+        // Linked only by school — the logger finds the customer itself.
+        $byschool = $logger->log('customer.school_updated', 'עדכון של אורות', ['user' => $this->owner, 'school_id' => $orot->school_id]);
+        $logger->log('task.created', 'משימה של טובה', ['user' => $this->owner, 'customer_id' => $tova->id]);
+        $logger->log('user.created', 'פעולה בלי לקוחה', ['user' => $this->owner]);
+
+        $this->assertSame($orot->id, $byschool->customer_id);
+
+        Livewire::actingAs($this->owner)->test('activity-log')
+            ->assertSee('בית ספר אורות')
+            ->assertSee('בית ספר טובה')
+            ->set('filterCustomerIds', [(string) $orot->id])
+            ->assertSee('עדכון של אורות')
+            ->assertDontSee('משימה של טובה')
+            ->assertDontSee('פעולה בלי לקוחה')
+            ->set('filterCustomerIds', [])
+            ->set('filterTypes', ['task.created'])
+            ->assertSee('משימה של טובה')
+            ->assertDontSee('עדכון של אורות')
+            ->assertDontSee('פעולה בלי לקוחה');
+    }
 }
