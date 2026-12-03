@@ -532,10 +532,8 @@ class LeadsManagementTest extends TestCase
             ->assertSeeHtml($row($programLead))
             ->assertSeeHtml($row($otherLead))
             ->assertDontSeeHtml($row($bundleLead))
-            ->set('filterSchoolIds', [(string) $otherLead->school_id, (string) $bundleLead->school_id])
-            // Id-keyed filters show what's ticked and offer clearing it, like the text-keyed ones.
-            ->assertSee($otherLead->school->name.', '.$bundleLead->school->name)
-            ->assertSee('ניקוי — כל בתי הספר')
+            // School name is free text: part of the name, within the other filters.
+            ->set('filterName', 'בקשה')
             ->assertSeeHtml($row($otherLead))
             ->assertDontSeeHtml($row($programLead))
             ->assertDontSeeHtml($row($bundleLead));

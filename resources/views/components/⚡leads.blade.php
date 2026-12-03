@@ -21,7 +21,7 @@ class extends Component
     use Notifies;
 
     // ===== סינון ===== (each filter takes several values — nothing ticked means all)
-    public array $filterSchoolIds = [];
+    public string $filterName = '';
     public array $filterCities = [];
     public array $filterSourceIds = [];
     public array $filterStatusIds = [];
@@ -231,7 +231,7 @@ class extends Component
             ->with(['school', 'status', 'source', 'assignedUser', 'interestedPrograms', 'interestedBundles', 'followUps'])
             ->whereNull('converted_at')
             ->when(! $user->can('leads-all.view'), fn ($q) => $q->where('assigned_user_id', $user->id))
-            ->when($this->filterSchoolIds, fn ($q) => $q->whereIn('school_id', array_map('intval', $this->filterSchoolIds)))
+            ->when(trim($this->filterName) !== '', fn ($q) => $q->whereHas('school', fn ($sq) => $sq->where('name', 'like', '%'.trim($this->filterName).'%')))
             ->when($this->filterCities, fn ($q) => $q->whereHas('school', fn ($sq) => $sq->whereIn('city', $this->filterCities)))
             ->when($this->filterSourceIds, fn ($q) => $q->whereIn('lead_source_id', array_map('intval', $this->filterSourceIds)))
             // Any of the ticked items. A program also matches a lead interested
@@ -265,21 +265,6 @@ class extends Component
             ->filter(fn ($item) => str_starts_with((string) $item, $prefix))
             ->map(fn ($item) => (int) substr($item, strlen($prefix)))
             ->values()->all();
-    }
-
-    #[Computed]
-    public function schools()
-    {
-        $user = auth()->user();
-
-        return School::query()
-            // Build-plan 13: the filter dropdowns must not leak other reps'
-            // school names to a leads.view-only user — same scope as leads().
-            ->when(! $user->can('leads-all.view'), fn ($q) => $q->whereHas(
-                'leads', fn ($lq) => $lq->where('assigned_user_id', $user->id)->whereNull('converted_at')
-            ))
-            ->orderBy('name')
-            ->get();
     }
 
     #[Computed]
@@ -386,8 +371,10 @@ class extends Component
 
     {{-- ===== סינון ===== --}}
     <div class="filter-row">
-        <x-multi-filter model="filterSchoolIds" label="בית ספר" all-label="כל בתי הספר" :selected="$filterSchoolIds"
-            :options="$this->schools->pluck('name', 'id')->all()" />
+        <div>
+            <label for="filterName">שם בית ספר</label>
+            <input type="text" id="filterName" wire:model.live.debounce.400ms="filterName" placeholder="חיפוש לפי שם...">
+        </div>
         <x-multi-filter model="filterCities" label="עיר" all-label="כל הערים" :selected="$filterCities"
             :options="$this->cities->combine($this->cities)->all()" />
         <x-multi-filter model="filterSourceIds" label="מקור פנייה" all-label="כל המקורות" :selected="$filterSourceIds"
