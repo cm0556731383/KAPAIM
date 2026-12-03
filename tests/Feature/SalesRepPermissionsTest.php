@@ -104,7 +104,9 @@ class SalesRepPermissionsTest extends TestCase
         $response = $this->actingAs($this->owner)->get('/leads');
         $response->assertOk();
         $response->assertSee('בית ספר שרית');
-        $response->assertSee('בית ספר מיכל');
+        // A converted lead lives on the customers page, not in the leads list
+        // (this used to pass only because the school filter listed every school).
+        $response->assertDontSee('בית ספר מיכל');
 
         // Direct detail access to both, including the already-converted one.
         $this->actingAs($this->owner)->get("/leads/{$leadA->id}")->assertOk();
