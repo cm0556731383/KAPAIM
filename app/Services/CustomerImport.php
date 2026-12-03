@@ -81,10 +81,15 @@ class CustomerImport
         'converted_at' => ['תאריך הצטרפות', false, 'תאריך בפורמט 31/12/2025. ריק = היום.'],
         'syllable' => ['הברה', false, ''],
         'classes_per_grade' => ['מספר כיתות בשנתון', false, 'מספר שלם, 0 ומעלה.'],
-        'ownership_name' => ['שם הבעלות', false, ''],
+        'ownership_name' => ['בעלות בית ספר', false, 'חינוך עצמאי / בני יוסף / פרטי / אחר.'],
         'gefen_budget' => ['תקציב גפן', false, 'כן / לא. ריק = לא.'],
         'content_format' => ['פורמט תוכן', false, 'וידאו / שקופיות.'],
         'notes' => ['הערות', false, ''],
+    ];
+
+    /** Headers of earlier template versions, still recognised in uploaded files. */
+    private const OLD_HEADERS = [
+        'ownership_name' => ['שם הבעלות'],
     ];
 
     /** Each contact group's fields: field => [header suffix, help]. Keys are "contact{n}_{field}". */
@@ -198,6 +203,7 @@ class CustomerImport
             'status' => self::customerStatuses()->all(),
             'lead_source' => self::leadSources()->all(),
             'gefen_budget' => ['כן', 'לא'],
+            'ownership_name' => School::OWNERSHIP_OPTIONS,
             'content_format' => array_values(School::CONTENT_FORMATS),
         ];
 
@@ -318,7 +324,7 @@ class CustomerImport
             $header = self::normalizeHeader((string) $sheet->getCell([$i, 1])->getValue());
 
             foreach ($columns as $key => [$label]) {
-                if ($header === self::normalizeHeader($label)) {
+                if ($header === self::normalizeHeader($label) || in_array($header, self::OLD_HEADERS[$key] ?? [], true)) {
                     $columnOf[$key] = $i;
                 }
             }
@@ -477,7 +483,7 @@ class CustomerImport
                 }],
                 'syllable' => ['nullable', 'string', 'max:255'],
                 'classes_per_grade' => ['nullable', 'integer', 'min:0'],
-                'ownership_name' => ['nullable', 'string', 'max:255'],
+                'ownership_name' => ['nullable', Rule::in(School::OWNERSHIP_OPTIONS)],
                 'gefen_budget' => ['nullable', Rule::in(array_merge(self::YES, self::NO))],
                 'content_format' => ['nullable', Rule::in(array_keys($formats))],
                 'notes' => ['nullable', 'string'],
@@ -519,6 +525,7 @@ class CustomerImport
                 'in' => 'ערך לא מהרשימה.',
                 'business_number.regex' => 'ח.פ. יכול להכיל ספרות בלבד (ומקפים).',
                 'gefen_budget.in' => 'יש לכתוב כן או לא.',
+                'ownership_name.in' => 'יש לבחור חינוך עצמאי, בני יוסף, פרטי או אחר.',
                 'content_format.in' => 'יש לבחור וידאו או שקופיות.',
             ]);
 
@@ -665,7 +672,7 @@ class CustomerImport
                 $header = self::normalizeHeader((string) $sheet->getCell([$i, 1])->getValue());
 
                 foreach ($columns as $key => [$label]) {
-                    if ($header === self::normalizeHeader($label)) {
+                    if ($header === self::normalizeHeader($label) || in_array($header, self::OLD_HEADERS[$key] ?? [], true)) {
                         $columnOf[$key] = $i;
                     }
                 }

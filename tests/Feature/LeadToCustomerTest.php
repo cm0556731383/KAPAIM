@@ -245,18 +245,19 @@ class LeadToCustomerTest extends TestCase
         $customer = $this->convertLead($this->createLead(schoolName: 'בית ספר לפרטים נוספים'));
 
         $component = Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $customer])
-            ->assertSee('שם הבעלות')
+            ->assertSee('בעלות בית ספר')
             ->set('editingSchoolDetails', true)
-            ->set('schoolOwnershipName', 'רשת אמי"ת')
+            ->assertSeeHtml('<option value="בני יוסף">')
+            ->set('schoolOwnershipName', 'בני יוסף')
             ->set('schoolGefenBudget', true)
             ->set('schoolContentFormat', 'slides')
             ->call('saveSchoolDetails')
             ->assertHasNoErrors()
-            ->assertSee('רשת אמי"ת')
+            ->assertSee('בני יוסף')
             ->assertSee('שקופיות');
 
         $this->assertDatabaseHas('schools', [
-            'id' => $customer->school_id, 'ownership_name' => 'רשת אמי"ת', 'gefen_budget' => true, 'content_format' => 'slides',
+            'id' => $customer->school_id, 'ownership_name' => 'בני יוסף', 'gefen_budget' => true, 'content_format' => 'slides',
         ]);
 
         $component->set('editingSchoolDetails', true)
@@ -271,6 +272,13 @@ class LeadToCustomerTest extends TestCase
             ->set('schoolContentFormat', 'audio')
             ->call('saveSchoolDetails')
             ->assertHasErrors('schoolContentFormat');
+
+        // Ownership is one of the list only.
+        $component->set('editingSchoolDetails', true)
+            ->set('schoolContentFormat', '')
+            ->set('schoolOwnershipName', 'רשת אחרת')
+            ->call('saveSchoolDetails')
+            ->assertHasErrors('schoolOwnershipName');
     }
 
     public function test_owner_can_edit_invoice_name_business_number_and_notes(): void

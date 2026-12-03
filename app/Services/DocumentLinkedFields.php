@@ -27,7 +27,7 @@ class DocumentLinkedFields
         'customer.school_business_number' => 'ח.פ. (לקוחה)',
         'customer.school_syllable' => 'הברה (לקוחה)',
         'customer.school_classes_per_grade' => 'מספר כיתות בשנתון (לקוחה)',
-        'customer.school_ownership_name' => 'שם הבעלות (לקוחה)',
+        'customer.school_ownership_name' => 'בעלות בית ספר (לקוחה)',
         'customer.school_gefen_budget' => 'תקציב גפן (לקוחה)',
         'customer.school_content_format' => 'וידאו או שקופיות (לקוחה)',
         'customer.school_notes' => 'הערות (לקוחה)',

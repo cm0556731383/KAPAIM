@@ -88,6 +88,7 @@ class CustomerImportTest extends TestCase
             'lead_source' => 'פייסבוק',
             'converted_at' => '15/03/2025',
             'classes_per_grade' => '3',
+            'ownership_name' => 'בני יוסף',
             'gefen_budget' => 'כן',
             'content_format' => 'וידאו',
             'contact1_name' => 'רחל כהן',
@@ -155,6 +156,7 @@ class CustomerImportTest extends TestCase
         $this->assertSame(3, $school->classes_per_grade);
         $this->assertTrue($school->gefen_budget);
         $this->assertSame('video', $school->content_format);
+        $this->assertSame('בני יוסף', $school->ownership_name);
 
         $customer = $school->customer;
         $this->assertSame('לא פעילה', $customer->status->name);
@@ -294,7 +296,7 @@ class CustomerImportTest extends TestCase
             ->set('importFile', $this->filledFile([
                 $this->validRow(['contact1_email' => 'not-an-email', 'contact1_phone' => '12']),
                 $this->validRow(['school_name' => 'קיים', 'business_number' => '1']),
-                $this->validRow(['school_name' => '', 'contact1_name' => '', 'business_number' => 'abc', 'status' => 'מומצא', 'converted_at' => '31/02/2025', 'gefen_budget' => 'אולי', 'classes_per_grade' => '-1']),
+                $this->validRow(['school_name' => '', 'contact1_name' => '', 'business_number' => 'abc', 'status' => 'מומצא', 'converted_at' => '31/02/2025', 'gefen_budget' => 'אולי', 'classes_per_grade' => '-1', 'ownership_name' => 'רשת אחרת']),
                 $this->validRow(['school_name' => 'נוסף', 'business_number' => '2', 'contact2_name' => '', 'contact2_email' => '', 'contact2_role' => 'מזכירה']),
             ]))
             ->call('checkImport')
@@ -315,6 +317,7 @@ class CustomerImportTest extends TestCase
         $this->assertArrayHasKey('תאריך הצטרפות', $errors[4]);
         $this->assertArrayHasKey('תקציב גפן', $errors[4]);
         $this->assertArrayHasKey('מספר כיתות בשנתון', $errors[4]);
+        $this->assertSame('יש לבחור חינוך עצמאי, בני יוסף, פרטי או אחר.', $errors[4]['בעלות בית ספר']);
         $this->assertSame('חובה למלא לפחות שם, טלפון או דוא"ל.', $errors[5]['איש קשר 2 — שם']);
 
         $this->assertSame(0, Customer::count());

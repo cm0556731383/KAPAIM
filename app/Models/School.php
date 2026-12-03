@@ -21,6 +21,9 @@ class School extends Model
 {
     use HasFactory;
 
+    /** ownership_name values — "בעלות בית ספר" on the customer card; stored as shown. */
+    public const OWNERSHIP_OPTIONS = ['חינוך עצמאי', 'בני יוסף', 'פרטי', 'אחר'];
+
     /** content_format values — "וידאו או שקופיות" on the customer card. */
     public const CONTENT_FORMATS = ['video' => 'וידאו', 'slides' => 'שקופיות'];
 

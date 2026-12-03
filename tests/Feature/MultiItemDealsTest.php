@@ -252,7 +252,7 @@ class MultiItemDealsTest extends TestCase
     public function test_document_fields_number_the_deals_programs_and_bundles(): void
     {
         $customer = $this->createCustomer();
-        $customer->school->update(['ownership_name' => 'רשת החינוך', 'gefen_budget' => true, 'content_format' => 'slides']);
+        $customer->school->update(['ownership_name' => 'חינוך עצמאי', 'gefen_budget' => true, 'content_format' => 'slides']);
         $first = Program::create(['name' => 'אלול', 'price' => 1000, 'price_3_4' => 1500, 'is_active' => true,
             'duration' => '8 מפגשים', 'suitable_grades' => 'ה-ו', 'program_type' => 'סדנה', 'is_premium' => true]);
         [$b, $c] = [$this->createProgram('חשון', 500), $this->createProgram('כסלו', 600)];
@@ -282,7 +282,7 @@ class MultiItemDealsTest extends TestCase
         $this->assertSame('חשון, כסלו', $value('bundle_1.programs'));
         $this->assertNull($value('bundle_2.name'));
 
-        $this->assertSame('רשת החינוך', $value('customer.school_ownership_name'));
+        $this->assertSame('חינוך עצמאי', $value('customer.school_ownership_name'));
         $this->assertSame('כן', $value('customer.school_gefen_budget'));
         $this->assertSame('שקופיות', $value('customer.school_content_format'));
         $this->assertSame($deal->businessEntity->name, $value('deal.business_entity'));

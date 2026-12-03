@@ -554,7 +554,7 @@ class extends Component
         $data = $this->validate([
             'schoolSyllable' => ['nullable', 'string', 'max:255'],
             'schoolClassesPerGrade' => ['nullable', 'integer', 'min:0'],
-            'schoolOwnershipName' => ['nullable', 'string', 'max:255'],
+            'schoolOwnershipName' => ['nullable', \Illuminate\Validation\Rule::in(\App\Models\School::OWNERSHIP_OPTIONS)],
             'schoolGefenBudget' => ['boolean'],
             'schoolContentFormat' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(\App\Models\School::CONTENT_FORMATS))],
             'newLogo' => ['nullable', 'image', 'max:5120'],
@@ -2015,8 +2015,13 @@ class extends Component
                                 @error('schoolClassesPerGrade') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                             </div>
                             <div>
-                                <label for="schoolOwnershipName">שם הבעלות</label>
-                                <input type="text" id="schoolOwnershipName" wire:model="schoolOwnershipName">
+                                <label for="schoolOwnershipName">בעלות בית ספר</label>
+                                <select id="schoolOwnershipName" wire:model="schoolOwnershipName">
+                                    <option value="">לא נקבע</option>
+                                    @foreach (\App\Models\School::OWNERSHIP_OPTIONS as $option)
+                                        <option value="{{ $option }}">{{ $option }}</option>
+                                    @endforeach
+                                </select>
                                 @error('schoolOwnershipName') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                             </div>
                             <div>
@@ -2059,7 +2064,7 @@ class extends Component
                                 <div class="field-box ltr-num">{{ $customer->school?->classes_per_grade ?? '—' }}</div>
                             </div>
                             <div>
-                                <label>שם הבעלות</label>
+                                <label>בעלות בית ספר</label>
                                 <div class="field-box">{{ $customer->school?->ownership_name ?? '—' }}</div>
                             </div>
                             <div>
