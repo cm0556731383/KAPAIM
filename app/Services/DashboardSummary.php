@@ -149,6 +149,7 @@ class DashboardSummary
             ->merge($this->materialsNotSentItems($user))
             ->merge($this->materialsAwaitingAcknowledgementItems($user))
             ->merge($this->failedIntegrationItems($user))
+            ->merge($this->smoveMissingItems($user))
             ->values();
     }
 
@@ -421,6 +422,31 @@ class DashboardSummary
                 'badge' => 'כשל',
                 'badgeClass' => 'badge-error',
                 'url' => route('activity-log'),
+            ])
+            ->values();
+    }
+
+    /** Customers with contacts the nightly Smove check didn't find on the list (LinkSmoveContacts). */
+    private function smoveMissingItems(User $user): Collection
+    {
+        if (! $user->hasPermission('customers', 'view')) {
+            return collect();
+        }
+
+        return Task::where('task_type', \App\Console\Commands\LinkSmoveContacts::TASK_TYPE)
+            ->where('status', Task::STATUS_OPEN)
+            ->with('customer.school')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Task $task) => $task->customer !== null)
+            ->map(fn (Task $task) => [
+                'label' => ($task->customer->school?->name ?? '—').' — איש קשר לא נמצא ב-Smove',
+                'subtitle' => Str::limit(collect(explode("\n", (string) $task->description))
+                    ->filter(fn ($line) => str_starts_with($line, '• '))
+                    ->map(fn ($line) => substr($line, strlen('• ')))->implode(' · '), 90),
+                'badge' => 'לבדיקה',
+                'badgeClass' => 'badge-warning',
+                'url' => route('customer-detail', $task->customer),
             ])
             ->values();
     }

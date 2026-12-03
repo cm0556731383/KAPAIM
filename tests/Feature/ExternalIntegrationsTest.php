@@ -19,6 +19,7 @@ use App\Models\Program;
 use App\Models\Role;
 use App\Models\School;
 use App\Models\StatusDefinition;
+use App\Models\Task;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use App\Services\Integrations\ExternalOperationRunner;
@@ -503,6 +504,52 @@ class ExternalIntegrationsTest extends TestCase
         $this->assertNull($gone->fresh()->smove_contact_id);
         // It only reads the list.
         $this->assertTrue(collect(Http::recorded())->slice($sentBefore)->every(fn ($pair) => $pair[0]->method() === 'GET'));
+    }
+
+    public function test_smove_link_contacts_opens_a_task_for_a_contact_missing_from_the_list_and_closes_it_once_found(): void
+    {
+        ExternalIntegrationSetting::create(['system' => 'smove', 'is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);
+        $list = [];
+        Http::fake(function ($request) use (&$list) {
+            if (str_contains($request->url(), '/Lists/111/Contacts')) {
+                return Http::response($list, 200);
+            }
+
+            return Http::response(['id' => 'ext-123'], 200);
+        });
+
+        $customer = $this->createCustomer();
+        $contact = $customer->contacts()->sole();
+        // Not expected on Smove: no email, or accounting-only.
+        Contact::create(['school_id' => $customer->school_id, 'customer_id' => $customer->id, 'name' => 'בלי מייל']);
+        Contact::create(['school_id' => $customer->school_id, 'customer_id' => $customer->id, 'name' => 'הנה"ח', 'email' => 'acc@example.com', 'is_accounting_contact' => true]);
+
+        $this->artisan('smove:link-contacts')->assertSuccessful();
+        $this->artisan('smove:link-contacts')->assertSuccessful();
+
+        $task = Task::where('task_type', 'smove_missing')->sole();
+        $this->assertSame([$customer->id, Task::STATUS_OPEN], [$task->customer_id, $task->status]);
+        $this->assertStringContainsString($contact->email, $task->description);
+        $this->assertStringNotContainsString('acc@example.com', $task->description);
+        $this->assertTrue(app(\App\Services\DashboardSummary::class)->attentionItems($this->owner)
+            ->contains(fn ($item) => str_contains($item['label'], 'לא נמצא ב-Smove')));
+
+        $list = [['id' => 8001, 'email' => $contact->email, 'canReceiveEmails' => true]];
+        $this->artisan('smove:link-contacts')->assertSuccessful();
+
+        $this->assertSame(Task::STATUS_DONE, $task->fresh()->status);
+    }
+
+    public function test_smove_link_contacts_opens_no_task_when_smove_cant_be_read(): void
+    {
+        ExternalIntegrationSetting::create(['system' => 'smove', 'is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);
+        Http::fake(fn ($request) => str_contains($request->url(), '/Lists/111/Contacts')
+            ? Http::response('down', 500) : Http::response(['id' => 'ext-123'], 200));
+        $this->createCustomer();
+
+        $this->artisan('smove:link-contacts')->assertFailed();
+
+        $this->assertFalse(Task::where('task_type', 'smove_missing')->exists());
     }
 
     /** Smove caps a page at 100 whatever itemsPerPage asks: a full page of 100 must not look like the last one. */
