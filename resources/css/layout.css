@@ -115,6 +115,11 @@ section > .section-head p { margin: 2px 0 0; color: var(--color-text-secondary);
   display: block; width: 100%; text-align: start; font: inherit; font-size: var(--fs-small); font-weight: 600; color: var(--color-primary);
   background: none; border: none; border-bottom: 1px solid var(--color-border); padding: 7px 10px 9px; margin-bottom: 4px; cursor: pointer;
 }
+.filter-row .multi-filter-search, .multi-filter-search {
+  display: block; width: 100%; min-width: 220px; margin: 0 0 4px; padding: 7px 10px; font: inherit; font-size: var(--fs-small);
+  border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface);
+}
+.multi-filter-search:focus { outline: none; border-color: var(--color-primary); }
 .multi-filter-empty { padding: 7px 10px; color: var(--color-text-secondary); font-size: var(--fs-small); }
 /* Mailing lists → send: a multi-select dropdown, with what's picked shown beside it. */
 .list-picker { display: grid; grid-template-columns: minmax(240px, 320px) 1fr; gap: var(--sp-md); align-items: start; }

@@ -309,6 +309,7 @@ class CoreAuthRolesActivityLogTest extends TestCase
         $this->assertSame($orot->id, $byschool->customer_id);
 
         Livewire::actingAs($this->owner)->test('activity-log')
+            ->assertSeeHtml('class="multi-filter-search"')
             ->assertSee('בית ספר אורות')
             ->assertSee('בית ספר טובה')
             ->set('filterCustomerIds', [(string) $orot->id])

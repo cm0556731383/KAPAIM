@@ -115,11 +115,11 @@ class extends Component
     </div>
 
     <div class="filter-row">
-        <x-multi-filter model="filterUserIds" label="משתמשת" all-label="הכל" :selected="$filterUserIds"
+        <x-multi-filter searchable model="filterUserIds" label="משתמשת" all-label="הכל" :selected="$filterUserIds"
             :options="$this->filterUsers->pluck('name', 'id')->all()" />
-        <x-multi-filter model="filterCustomerIds" label="לקוחה" all-label="כל הלקוחות" :selected="$filterCustomerIds"
+        <x-multi-filter searchable model="filterCustomerIds" label="לקוחה" all-label="כל הלקוחות" :selected="$filterCustomerIds"
             :options="$this->filterCustomers" />
-        <x-multi-filter model="filterTypes" label="סוג פעולה" all-label="כל הפעולות" :selected="$filterTypes"
+        <x-multi-filter searchable model="filterTypes" label="סוג פעולה" all-label="כל הפעולות" :selected="$filterTypes"
             :options="$this->filterTypeOptions" />
         <div>
             <label for="fromDate">מתאריך</label>
