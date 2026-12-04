@@ -7,6 +7,8 @@ use App\Models\ExternalOperation;
 use App\Models\User;
 use App\Services\ActivityLogger;
 use Closure;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -43,7 +45,10 @@ class ExternalOperationRunner
      *                                         explicitly for a webhook/console
      *                                         trigger), description (activity-log
      *                                         text — a sensible default is used
-     *                                         when omitted).
+     *                                         when omitted), failure_note (a
+     *                                         sentence added after the error in
+     *                                         the activity log, e.g. what happens
+     *                                         next).
      */
     public function run(string $system, string $operationType, string $triggerSource, Closure $operation, array $context = []): ExternalOperation
     {
@@ -81,20 +86,43 @@ class ExternalOperationRunner
                 $this->logContext($record, $context, $user),
             );
         } catch (Throwable $e) {
+            $error = $this->readableError($system, $e);
+
             $record->update([
                 'status' => ExternalOperation::STATUS_FAILED,
-                'error_message' => $e->getMessage(),
+                'error_message' => $error,
                 'completed_at' => now(),
             ]);
 
+            $note = filled($context['failure_note'] ?? null) ? ' '.$context['failure_note'] : '';
+
             $this->activityLogger->log(
                 "{$system}.{$operationType}.failed",
-                "{$description} — נכשלה: {$e->getMessage()}",
+                "{$description} — נכשלה: {$error}{$note}",
                 $this->logContext($record, $context, $user),
             );
         }
 
         return $record->refresh();
+    }
+
+    /**
+     * A server that didn't answer (timeout, no connection) throws cURL's own
+     * English text ("cURL error 28: Operation timed out after 15001
+     * milliseconds…"), which says nothing to the business owner — replaced
+     * with a plain sentence; the original goes to the Laravel log.
+     */
+    private function readableError(string $system, Throwable $e): string
+    {
+        if (! $e instanceof ConnectionException) {
+            return $e->getMessage();
+        }
+
+        Log::warning("{$system} connection failed: {$e->getMessage()}");
+
+        $label = ExternalOperation::SYSTEM_LABELS[$system] ?? $system;
+
+        return "השרת של {$label} לא ענה (בדרך כלל תקלה זמנית אצלם, לא אצלנו).";
     }
 
     private function logContext(ExternalOperation $record, array $context, mixed $user): array

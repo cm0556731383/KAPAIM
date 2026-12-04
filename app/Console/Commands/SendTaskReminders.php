@@ -29,11 +29,14 @@ use Illuminate\Support\Collection;
  *
  * Each task is emailed once (reminder_sent_at), marked only once Smove
  * accepted the email; a failure is recorded by ExternalOperationRunner and
- * never crashes the scheduled run.
+ * never crashes the scheduled run. A second run at 08:15 (--retry, business
+ * owner's request 2026-12-04) sends whatever the 08:00 run couldn't.
+ * Runs Sunday to Thursday only, so Sunday's email also carries the lead
+ * reminders that fell due on Friday and Saturday.
  */
 class SendTaskReminders extends Command
 {
-    protected $signature = 'tasks:send-reminders';
+    protected $signature = 'tasks:send-reminders {--retry : The 08:15 second attempt for emails the 08:00 run could not send}';
 
     protected $description = 'Email each user the morning list of her reminders for the day (lead reminders due today, new collection tasks)';
 
@@ -46,7 +49,9 @@ class SendTaskReminders extends Command
         $tasks = Task::where('status', Task::STATUS_OPEN)
             ->whereNull('reminder_sent_at')
             ->where(fn ($q) => $q
-                ->where(fn ($r) => $r->where('task_type', 'reminder')->whereDate('due_at', today()))
+                ->where(fn ($r) => $r->where('task_type', 'reminder')
+                    ->whereDate('due_at', '>=', today()->isSunday() ? today()->subDays(2) : today())
+                    ->whereDate('due_at', '<=', today()))
                 ->orWhere('task_type', ProcessCollectionTasks::TASK_TYPE))
             ->with(['user.role', 'lead.school', 'deal.customer.school'])
             ->orderBy('id')
@@ -103,6 +108,9 @@ class SendTaskReminders extends Command
             'task_count' => (string) $tasks->count(),
         ]);
 
+        $retry = (bool) $this->option('retry');
+        $count = $tasks->count() === 1 ? 'תזכורת אחת' : $tasks->count().' תזכורות';
+
         $operation = $runner->run(
             'smove',
             'task_reminders',
@@ -110,7 +118,10 @@ class SendTaskReminders extends Command
             fn () => $smove->send([['email' => $user->email, 'name' => $user->name]], EmailMessage::taskReminders($rendered['subject'], $rendered['content'], $rows)),
             [
                 'user' => null,
-                'description' => 'מייל תזכורות בוקר ל'.$user->name.' ('.$tasks->count().' תזכורות)',
+                'description' => ($retry ? 'ניסיון חוזר לשלוח את מייל תזכורות הבוקר ל' : 'מייל תזכורות הבוקר ל').$user->name." ({$count})",
+                'failure_note' => $retry
+                    ? 'המייל לא נשלח היום. התזכורות עצמן שמורות במערכת וכדאי לעדכן את '.$user->name.' בעצמכם.'
+                    : 'המערכת תנסה לשלוח שוב ב-08:15.',
             ],
         );
 

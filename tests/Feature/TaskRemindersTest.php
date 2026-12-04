@@ -149,6 +149,51 @@ class TaskRemindersTest extends TestCase
         $this->assertNull($task->fresh()->reminder_sent_at);
     }
 
+    public function test_a_timed_out_send_is_retried_at_0815_with_a_readable_log_message(): void
+    {
+        $timeout = true;
+        Http::fake(function ($request) use (&$timeout) {
+            return $timeout
+                ? Http::failedConnection('cURL error 28: Operation timed out after 15001 milliseconds with 0 bytes received')
+                : Http::response($request->method() === 'GET' ? [] : ['id' => 42], 200);
+        });
+        $task = $this->reminder($this->owner, $this->createLead(), today(), 'נסיון');
+
+        $this->artisan('tasks:send-reminders')->assertSuccessful();
+
+        $first = \App\Models\ActivityLog::latest('id')->value('description');
+        $this->assertStringContainsString('השרת של Smove לא ענה', $first);
+        $this->assertStringContainsString('ב-08:15', $first);
+        $this->assertStringNotContainsString('cURL', $first);
+        $this->assertNull($task->fresh()->reminder_sent_at);
+
+        $this->artisan('tasks:send-reminders --retry')->assertSuccessful();
+
+        $second = \App\Models\ActivityLog::latest('id')->value('description');
+        $this->assertStringContainsString('ניסיון חוזר', $second);
+        $this->assertStringContainsString('המייל לא נשלח היום', $second);
+
+        $timeout = false;
+        $this->artisan('tasks:send-reminders --retry')->assertSuccessful();
+
+        $this->assertNotNull($task->fresh()->reminder_sent_at);
+    }
+
+    public function test_sundays_email_also_carries_the_reminders_due_on_friday_and_saturday(): void
+    {
+        $this->travelTo(now()->next('Sunday')->setTime(8, 0));
+        $lead = $this->createLead();
+        $thursday = $this->reminder($this->owner, $lead, today()->subDays(3), 'חמישי');
+        $friday = $this->reminder($this->owner, $lead, today()->subDays(2), 'שישי');
+        $saturday = $this->reminder($this->owner, $lead, today()->subDay(), 'שבת');
+
+        $this->artisan('tasks:send-reminders')->assertSuccessful();
+
+        $this->assertNull($thursday->fresh()->reminder_sent_at);
+        $this->assertNotNull($friday->fresh()->reminder_sent_at);
+        $this->assertNotNull($saturday->fresh()->reminder_sent_at);
+    }
+
     private function reminder(User $user, Lead $lead, $dueAt, string $title): Task
     {
         return Task::create([

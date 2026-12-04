@@ -18,7 +18,11 @@ Schedule::command('collections:process')->daily();
 // due today and newly opened collection tasks. Runs after collections:process
 // (midnight), so that day's new collection tasks are included. See
 // App\Console\Commands\SendTaskReminders.
-Schedule::command('tasks:send-reminders')->dailyAt('08:00');
+// Sunday to Thursday only (business owner's request, 2026-12-04).
+Schedule::command('tasks:send-reminders')->days([0, 1, 2, 3, 4])->at('08:00');
+// A second attempt for any morning email the 08:00 run couldn't send (e.g.
+// Smove didn't answer) — only tasks still unsent are picked up.
+Schedule::command('tasks:send-reminders --retry')->days([0, 1, 2, 3, 4])->at('08:15');
 
 // Build-plan 10 (FR-5.16/FR-5.17) — logs a (stubbed) reminder for material
 // deliveries not opened within the configured window. See
