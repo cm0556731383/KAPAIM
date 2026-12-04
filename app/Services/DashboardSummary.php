@@ -412,6 +412,7 @@ class DashboardSummary
 
         return ExternalOperation::where('status', ExternalOperation::STATUS_FAILED)
             ->where('trigger_source', '!=', 'app_action')
+            ->whereNull('dismissed_at')
             ->where('completed_at', '>=', Carbon::now()->subDays(3))
             ->orderByDesc('completed_at')
             ->limit(10)

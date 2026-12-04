@@ -59,6 +59,7 @@ class ExternalOperation extends Model
         return [
             'attempted_at' => 'datetime',
             'completed_at' => 'datetime',
+            'dismissed_at' => 'datetime',
         ];
     }
 
