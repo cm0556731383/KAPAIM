@@ -290,7 +290,9 @@ class extends Component
     #[Computed]
     public function expenses()
     {
-        return Expense::with(['supplier', 'program', 'status', 'document'])->orderByDesc('expense_date')->orderByDesc('id')->get();
+        return Expense::with(['supplier', 'program', 'status', 'document'])
+            ->orderBy(Supplier::select('name')->whereColumn('suppliers.id', 'expenses.supplier_id'))
+            ->orderByDesc('expense_date')->orderByDesc('id')->get();
     }
 
     /** Expenses still without an invoice file — for the "send to all suppliers" button. */

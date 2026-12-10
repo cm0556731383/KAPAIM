@@ -28,7 +28,7 @@ class extends Component
         abort_unless(auth()->user()->can('payments.view'), 403);
     }
 
-    /** Deals sent an invoice or a payment link that still have a balance, oldest request first. */
+    /** Deals sent an invoice or a payment link that still have a balance, by school name (א-ב). */
     #[Computed]
     public function awaitingPayment()
     {
@@ -58,7 +58,7 @@ class extends Component
                 'atRisk' => $deal->paymentRisk() !== null,
                 'since' => collect([$invoice?->sent_at, $link?->created_at])->filter()->min(),
             ];
-        })->sortBy('since')->values();
+        })->sortBy(fn ($row) => $row->deal->customer?->school?->name ?? '', SORT_STRING)->values();
     }
 
     #[Computed]
@@ -70,7 +70,9 @@ class extends Component
             ->orderByRaw('check_due_date IS NULL')
             ->orderBy('check_due_date')
             ->orderBy('payment_date')
-            ->get();
+            ->get()
+            ->sortBy(fn ($payment) => $payment->deal?->customer?->school?->name ?? '', SORT_STRING)
+            ->values();
     }
 
     #[Computed]

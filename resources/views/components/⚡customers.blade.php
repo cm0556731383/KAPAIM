@@ -303,7 +303,8 @@ class extends Component
             // Former subscriber: no active subscription, but one that ended or was cancelled.
             ->when($this->filterSubscription === 'former', fn ($q) => $q->formerSubscribers())
             ->when($this->filterStatusIds, fn ($q) => $q->whereIn('status_id', array_map('intval', $this->filterStatusIds)))
-            ->orderByDesc('converted_at')
+            ->orderBy(School::select('name')->whereColumn('schools.id', 'customers.school_id'))
+            ->orderBy('id')
             ->get();
     }
 

@@ -181,7 +181,7 @@ class extends Component
     #[Computed]
     public function roles()
     {
-        return Role::with('permissions')->orderBy('id')->get();
+        return Role::with('permissions')->orderBy('name')->get();
     }
 
     /**

@@ -254,7 +254,8 @@ class extends Component
                 // leads rather than showing every status unfiltered.
                 fn ($q) => $q->whereHas('status', fn ($sq) => $sq->where('name', '!=', Lead::CLOSED_NO_SALE_STATUS_NAME)),
             )
-            ->orderByDesc('updated_at')
+            ->orderBy(School::select('name')->whereColumn('schools.id', 'leads.school_id'))
+            ->orderBy('id')
             ->get();
     }
 
