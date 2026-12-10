@@ -1198,8 +1198,15 @@ class MaterialsMailingTest extends TestCase
         $listId = (string) MailingList::primaryList()->id;
 
         Livewire::actingAs($this->owner)->test('mailing-lists')
+            // Every בעלות is ticked to begin with — the whole list.
+            ->assertSet('sendOwnerships', ['חינוך עצמאי', 'בני יוסף', 'פרטי', 'אחר', 'ללא בעלות'])
             ->set('sendListIds', [$listId])
             ->assertSet('selectedRecipientCount', 3)
+            ->set('sendOwnerships', [])
+            ->assertSet('selectedRecipientCount', 0)
+            ->set('sendSubject', 'בלי בעלות')
+            ->set('sendBody', 'שלום')
+            ->call('send', true)
             ->set('sendOwnerships', ['ללא בעלות'])
             ->assertSet('selectedRecipientCount', 1)
             ->set('sendOwnerships', ['חינוך עצמאי'])
@@ -1209,7 +1216,7 @@ class MaterialsMailingTest extends TestCase
             ->call('send', true)
             ->assertSet('sendError', null);
 
-        $send = \App\Models\MailingListSend::firstOrFail();
+        $send = \App\Models\MailingListSend::sole();
         $this->assertSame(['חינוך עצמאי'], $send->ownership_filter);
         $this->assertSame(1, $send->recipient_count);
         $this->assertSame([$independent->contacts()->value('email')], array_column($send->recipients(), 'email'));

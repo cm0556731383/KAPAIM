@@ -51,11 +51,12 @@ class extends Component
     public array $sendListIds = [];
     /**
      * Only schools of these בעלות (School::OWNERSHIP_OPTIONS, or NO_OWNERSHIP
-     * for a school with none set) — [] = everyone on the lists (2026-12-10).
+     * for a school with none set) — all ticked by default = everyone on the
+     * lists, suppliers included; unticking some narrows it (2026-12-10).
      *
      * @var array<int, string>
      */
-    public array $sendOwnerships = [];
+    public array $sendOwnerships = [...\App\Models\School::OWNERSHIP_OPTIONS, self::NO_OWNERSHIP];
     /** The template the wording was copied from ('' = written here). */
     public string $sendTemplateId = '';
     public string $sendSubject = '';
@@ -126,6 +127,12 @@ class extends Component
 
         if (! $this->sendListIds) {
             $this->notifyWarning('לא נבחרה רשימת תפוצה. יש לסמן לפחות רשימה אחת לפני שליחת המייל.', sticky: true);
+
+            return;
+        }
+
+        if ($this->ownershipFilter() === []) {
+            $this->notifyWarning('לא סומנה אף בעלות. יש לסמן לפחות בעלות אחת לפני שליחת המייל.', sticky: true);
 
             return;
         }
@@ -366,16 +373,22 @@ class extends Component
     #[Computed]
     public function selectedRecipientCount(): int
     {
-        return $this->sendListIds ? count(MailingList::recipientsOf(MailingList::whereIn('id', $this->sendListIds)->get(), $this->ownershipFilter())) : 0;
+        return $this->sendListIds && $this->ownershipFilter() !== []
+            ? count(MailingList::recipientsOf(MailingList::whereIn('id', $this->sendListIds)->get(), $this->ownershipFilter()))
+            : 0;
     }
 
-    /** The ticked בעלות, or null when none is ticked (= no narrowing). */
+    /** The ticked בעלות — null when all are ticked (= no narrowing), [] when none is. */
     private function ownershipFilter(): ?array
     {
         $picked = array_values(array_intersect($this->ownershipChoices(), array_map('strval', $this->sendOwnerships)));
 
+        if (count($picked) === count($this->ownershipChoices())) {
+            return null;
+        }
+
         // Stored and matched as '' = a school with no בעלות set.
-        return $picked ? array_map(fn ($o) => $o === self::NO_OWNERSHIP ? '' : $o, $picked) : null;
+        return array_map(fn ($o) => $o === self::NO_OWNERSHIP ? '' : $o, $picked);
     }
 
     private const NO_OWNERSHIP = 'ללא בעלות';
