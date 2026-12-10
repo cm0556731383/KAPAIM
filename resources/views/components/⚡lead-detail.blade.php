@@ -496,6 +496,38 @@ class extends Component
 
         $this->reset('itemToAttach');
         $this->lead->refresh();
+
+        if ($bought = $this->alreadyPurchasedFor([['item' => "{$type}:{$item->id}"]])) {
+            $this->notifyWarning('הלקוחה כבר רכשה בעבר: '.implode(', ', $bought));
+        }
+    }
+
+    /**
+     * A returning customer's lead (2026-12-10): the programs in these lines
+     * that she already bought — see Customer::alreadyPurchasedIn().
+     */
+    private function alreadyPurchasedFor(array $lines): array
+    {
+        $customer = $this->lead->isOpenReturningLead() ? $this->lead->returningCustomer : null;
+
+        return $customer && $lines ? $customer->alreadyPurchasedIn($lines) : [];
+    }
+
+    /** Interested programs/bundles the returning customer already bought. */
+    #[Computed]
+    public function interestsAlreadyPurchased(): array
+    {
+        return $this->alreadyPurchasedFor([
+            ...$this->lead->interestedPrograms->map(fn ($program) => ['item' => "program:{$program->id}"]),
+            ...$this->lead->interestedBundles->map(fn ($bundle) => ['item' => "bundle:{$bundle->id}"]),
+        ]);
+    }
+
+    /** Quote lines the returning customer already bought. */
+    #[Computed]
+    public function quoteAlreadyPurchased(): array
+    {
+        return $this->alreadyPurchasedFor($this->quoteLines);
     }
 
     public function removeProgram(int $programId, ActivityLogger $activityLogger): void
@@ -1173,6 +1205,11 @@ class extends Component
                         <span class="text-text-secondary" style="font-size:var(--fs-caption)">— אין תוכניות מבוקשות —</span>
                     @endif
                 </div>
+                @if ($this->interestsAlreadyPurchased)
+                    <div style="background: var(--color-warning-bg); color: var(--color-warning); border-radius: var(--radius-control); padding: var(--sp-sm) var(--sp-md); font-size: var(--fs-small); font-weight:600; margin-bottom:var(--sp-md);">
+                        הלקוחה כבר רכשה בעבר: {{ implode(', ', $this->interestsAlreadyPurchased) }}
+                    </div>
+                @endif
                 <form wire:submit="attachItem" style="display:flex; gap:var(--sp-sm)">
                     <select wire:model="itemToAttach" style="flex:1">
                         <option value="">בחרו תוכנית או מארז</option>
@@ -1284,6 +1321,11 @@ class extends Component
                             'lines' => $quoteLines, 'prop' => 'quoteLines', 'picker' => 'quoteItem', 'remove' => 'removeQuoteLine',
                             'programs' => $this->quotePrograms, 'bundles' => $this->quoteBundles, 'tier' => $quoteClassTier,
                         ])
+                        @if ($this->quoteAlreadyPurchased)
+                            <div class="full" style="background: var(--color-warning-bg); color: var(--color-warning); border-radius: var(--radius-control); padding: var(--sp-sm) var(--sp-md); font-size: var(--fs-small); font-weight:600;">
+                                הלקוחה כבר רכשה בעבר: {{ implode(', ', $this->quoteAlreadyPurchased) }}
+                            </div>
+                        @endif
                         @if ($this->quoteTemplates->count() > 1)
                             <div class="full">
                                 <label for="quoteTemplateId">תבנית</label>

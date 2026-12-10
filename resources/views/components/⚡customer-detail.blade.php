@@ -1659,6 +1659,13 @@ class extends Component
         ]);
     }
 
+    /** Programs in the new-deal lines that this customer already bought. */
+    #[Computed]
+    public function dealAlreadyPurchased(): array
+    {
+        return $this->customer->alreadyPurchasedIn($this->dealLines);
+    }
+
     /** Was subscribed and isn't now — highlighted as eligible for a discount. */
     #[Computed]
     public function isFormerSubscriber(): bool
@@ -2338,6 +2345,11 @@ class extends Component
                             'programs' => $this->availablePrograms, 'bundles' => $this->availableBundles,
                             'tier' => $this->schoolClassTier ?? ($dealClassTier ?: null),
                         ])
+                        @if ($this->dealAlreadyPurchased)
+                            <div class="full" style="background: var(--color-warning-bg); color: var(--color-warning); border-radius: var(--radius-control); padding: var(--sp-sm) var(--sp-md); font-size: var(--fs-small); font-weight:600;">
+                                הלקוחה כבר רכשה בעבר: {{ implode(', ', $this->dealAlreadyPurchased) }}
+                            </div>
+                        @endif
                         <div>
                             <label for="dealDiscountPercent">אחוז הנחה</label>
                             <input type="text" id="dealDiscountPercent" wire:model="dealDiscountPercent" class="ltr-num" dir="ltr" inputmode="decimal" placeholder="0">
@@ -2363,7 +2375,7 @@ class extends Component
                             <label for="dealSpecialRequest">הערות</label>
                             <textarea id="dealSpecialRequest" wire:model="dealSpecialRequest" rows="2" placeholder="לא חובה"></textarea>
                         </div>
-                        <div class="full"><button type="submit" class="btn btn-primary">יצירת עסקה</button></div>
+                        <div class="full"><button type="submit" class="btn btn-primary" @if ($this->dealAlreadyPurchased) wire:confirm="הלקוחה כבר רכשה בעבר: {{ implode(', ', $this->dealAlreadyPurchased) }}. לפתוח את העסקה בכל זאת?" @endif>יצירת עסקה</button></div>
                     </form>
                 </x-modal>
             </div>

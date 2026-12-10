@@ -243,6 +243,13 @@ class extends Component
         $this->notifySuccess('הקובץ נמחק.');
     }
 
+    /** Programs in the edited lines that the customer already bought in another deal. */
+    #[Computed]
+    public function itemsAlreadyPurchased(): array
+    {
+        return $this->deal->customer->alreadyPurchasedIn($this->itemLines, $this->deal->id);
+    }
+
     #[Computed]
     public function catalogBundles()
     {
@@ -1636,8 +1643,13 @@ class extends Component
                             'lines' => $itemLines, 'prop' => 'itemLines', 'picker' => 'itemPicker', 'remove' => 'removeItemLine',
                             'programs' => $this->catalogPrograms, 'bundles' => $this->catalogBundles, 'tier' => $deal->class_tier,
                         ])
+                        @if ($this->itemsAlreadyPurchased)
+                            <div class="full" style="background: var(--color-warning-bg); color: var(--color-warning); border-radius: var(--radius-control); padding: var(--sp-sm) var(--sp-md); font-size: var(--fs-small); font-weight:600;">
+                                הלקוחה כבר רכשה בעבר: {{ implode(', ', $this->itemsAlreadyPurchased) }}
+                            </div>
+                        @endif
                         <div class="full" style="display:flex; gap:var(--sp-sm); align-items:center">
-                            <button type="submit" class="btn btn-primary btn-sm">שמירה</button>
+                            <button type="submit" class="btn btn-primary btn-sm" @if ($this->itemsAlreadyPurchased) wire:confirm="הלקוחה כבר רכשה בעבר: {{ implode(', ', $this->itemsAlreadyPurchased) }}. לשמור בכל זאת?" @endif>שמירה</button>
                             <button type="button" class="btn btn-ghost btn-sm" wire:click="cancelItemsEdit">ביטול</button>
                         </div>
                     </form>

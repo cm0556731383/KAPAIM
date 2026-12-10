@@ -229,6 +229,26 @@ class ReturningCustomerLeadTest extends TestCase
 
     // ----- helpers -----
 
+    public function test_the_returning_lead_card_warns_about_a_program_the_customer_already_bought(): void
+    {
+        $customer = $this->createCustomer();
+        $bought = Program::create(['name' => 'תוכנית שכבר נרכשה', 'price' => 400, 'is_active' => true]);
+        $fresh = Program::create(['name' => 'תוכנית חדשה ללקוחה', 'price' => 400, 'is_active' => true]);
+        Deal::createForCustomer($customer, $bought, null);
+        $lead = $this->openReturningLead($customer);
+
+        Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => $lead])
+            ->set('itemToAttach', "program:{$fresh->id}")
+            ->call('attachItem')
+            ->assertDontSee('הלקוחה כבר רכשה בעבר')
+            ->set('itemToAttach', "program:{$bought->id}")
+            ->call('attachItem')
+            ->assertSee('הלקוחה כבר רכשה בעבר: תוכנית שכבר נרכשה');
+
+        // A brand-new lead (not a customer yet) is never warned.
+        $this->assertSame([], Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => $customer->lead])->get('interestsAlreadyPurchased'));
+    }
+
     private function createCustomer(): Customer
     {
         $status = StatusDefinition::firstOrCreate(['scope' => 'lead', 'name' => Lead::NEW_STATUS_NAME], ['is_active' => true, 'sort_order' => 1]);

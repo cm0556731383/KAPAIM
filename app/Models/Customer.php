@@ -110,6 +110,80 @@ class Customer extends Model
      * Was subscribed and isn't now — eligible for a discount on a new deal
      * (2026-12-02), shown highlighted on the deal card and new-deal form.
      */
+    /**
+     * Programs this customer already bought (2026-12-10): a program line of a
+     * deal that wasn't cancelled, a program inside a plain bundle on such a
+     * deal, or a program chosen in her subscription. Keyed by program id =>
+     * ['name' => program name, 'date' => latest purchase date]. $exceptDealId
+     * leaves out the deal being edited.
+     *
+     * @return \Illuminate\Support\Collection<int, array{name: string, date: ?\Illuminate\Support\Carbon}>
+     */
+    public function purchasedPrograms(?int $exceptDealId = null): \Illuminate\Support\Collection
+    {
+        $found = collect();
+        $note = function (Program $program, $date) use ($found) {
+            $current = $found->get($program->id);
+            if (! $current || ($date && (! $current['date'] || $date->gt($current['date'])))) {
+                $found->put($program->id, ['name' => $program->name, 'date' => $date]);
+            }
+        };
+
+        $deals = $this->deals()
+            ->when($exceptDealId, fn ($q) => $q->whereKeyNot($exceptDealId))
+            ->whereDoesntHave('status', fn ($q) => $q->where('name', Deal::CANCELLED_STATUS_NAME))
+            ->with(['items.program', 'items.bundle.programs', 'items.bundle.includedBundles.programs'])
+            ->get();
+
+        foreach ($deals as $deal) {
+            foreach ($deal->items as $item) {
+                if ($item->program) {
+                    $note($item->program, $deal->purchased_at);
+                } elseif ($item->bundle && ! $item->bundle->is_subscription_type) {
+                    $item->bundle->allPrograms()->each(fn ($program) => $note($program, $deal->purchased_at));
+                }
+            }
+        }
+
+        SubscriptionDelivery::whereHas('subscription', fn ($q) => $q->where('customer_id', $this->id)
+            ->when($exceptDealId, fn ($sq) => $sq->where(fn ($w) => $w->whereNull('deal_id')->orWhere('deal_id', '!=', $exceptDealId))))
+            ->whereNotNull('program_id')
+            ->with('program')
+            ->get()
+            ->each(fn ($delivery) => $delivery->program && $note($delivery->program, $delivery->supplied_at));
+
+        return $found;
+    }
+
+    /**
+     * The programs in these deal lines (App\Support\DealLines) that the
+     * customer already bought — "name (נרכשה dd/mm/yyyy)" per program.
+     *
+     * @return list<string>
+     */
+    public function alreadyPurchasedIn(array $lines, ?int $exceptDealId = null): array
+    {
+        $programs = collect(\App\Support\DealLines::toItems($lines))->flatMap(fn ($item) => match (true) {
+            (bool) $item['program'] => [$item['program']],
+            $item['bundle'] && ! $item['bundle']->is_subscription_type => $item['bundle']->allPrograms(),
+            default => [],
+        })->unique('id');
+
+        if ($programs->isEmpty()) {
+            return [];
+        }
+
+        $purchased = $this->purchasedPrograms($exceptDealId);
+
+        return $programs->filter(fn ($program) => $purchased->has($program->id))
+            ->map(function ($program) use ($purchased) {
+                $date = $purchased->get($program->id)['date'];
+
+                return $program->name.($date ? ' (נרכשה '.$date->format('d/m/Y').')' : '');
+            })
+            ->values()->all();
+    }
+
     public function isFormerSubscriber(): bool
     {
         return self::whereKey($this->id)->formerSubscribers()->exists();

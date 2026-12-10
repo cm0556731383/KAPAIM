@@ -553,6 +553,61 @@ class DealsManagementTest extends TestCase
         return Deal::createForCustomer($customer, $program, null);
     }
 
+    public function test_the_new_deal_form_warns_about_a_program_the_customer_already_bought(): void
+    {
+        $customer = $this->createCustomer();
+        $program = $this->createProgram(name: 'תוכנית שנרכשה');
+        $other = $this->createProgram(name: 'תוכנית חדשה');
+        Deal::createForCustomer($customer, $program, null);
+
+        Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $customer])
+            ->set('activeTab', 'deals')
+            ->set('dealItem', "program:{$other->id}")
+            ->assertDontSee('הלקוחה כבר רכשה בעבר')
+            ->set('dealItem', "program:{$program->id}")
+            ->assertSee('הלקוחה כבר רכשה בעבר: תוכנית שנרכשה')
+            ->call('createDeal')
+            ->assertHasNoErrors();
+
+        // A warning, not a block.
+        $this->assertSame(2, Deal::where('customer_id', $customer->id)->count());
+    }
+
+    public function test_a_program_bought_inside_a_bundle_counts_and_a_cancelled_deal_does_not(): void
+    {
+        $customer = $this->createCustomer();
+        $inBundle = $this->createProgram(name: 'תוכנית במארז');
+        $cancelledProgram = $this->createProgram(name: 'תוכנית בעסקה מבוטלת');
+        $bundle = $this->createBundle();
+        $bundle->programs()->attach($inBundle->id);
+        Deal::createForCustomer($customer, null, $bundle);
+
+        $cancelled = Deal::createForCustomer($customer, $cancelledProgram, null);
+        $cancelled->update(['status_id' => StatusDefinition::create(['scope' => 'deal', 'name' => Deal::CANCELLED_STATUS_NAME, 'is_active' => true, 'sort_order' => 4])->id]);
+
+        $lines = [
+            ['item' => "program:{$inBundle->id}", 'name' => $inBundle->name, 'amount' => '400'],
+            ['item' => "program:{$cancelledProgram->id}", 'name' => $cancelledProgram->name, 'amount' => '400'],
+        ];
+        $warning = $customer->fresh()->alreadyPurchasedIn($lines);
+
+        $this->assertCount(1, $warning);
+        $this->assertStringStartsWith('תוכנית במארז', $warning[0]);
+    }
+
+    public function test_the_deal_card_warns_only_about_programs_bought_in_another_deal(): void
+    {
+        $customer = $this->createCustomer();
+        $program = $this->createProgram(name: 'תוכנית קיימת');
+        $deal = Deal::createForCustomer($customer, $program, null);
+
+        $line = [['item' => "program:{$program->id}", 'name' => $program->name, 'amount' => '400']];
+        $this->assertSame([], $customer->alreadyPurchasedIn($line, $deal->id));
+
+        Deal::createForCustomer($customer, $program, null);
+        $this->assertCount(1, $customer->alreadyPurchasedIn($line, $deal->id));
+    }
+
     private function createCustomer(): Customer
     {
         $status = StatusDefinition::firstOrCreate(
