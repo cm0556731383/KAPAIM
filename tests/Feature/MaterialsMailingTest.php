@@ -1184,6 +1184,38 @@ class MaterialsMailingTest extends TestCase
         $this->assertCount(2, $send->recipients());
     }
 
+    public function test_a_send_can_be_narrowed_to_schools_of_some_ownership(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        $independent = $this->createCustomerWithEmailContact();
+        $independent->school->update(['ownership_name' => 'חינוך עצמאי']);
+        $private = $this->createCustomerWithEmailContact();
+        $private->school->update(['ownership_name' => 'פרטי']);
+        $noOwnership = $this->createCustomerWithEmailContact();
+        foreach ([$independent, $private, $noOwnership] as $customer) {
+            MailingMembership::addCustomer(MailingList::primaryList(), $customer);
+        }
+        $listId = (string) MailingList::primaryList()->id;
+
+        Livewire::actingAs($this->owner)->test('mailing-lists')
+            ->set('sendListIds', [$listId])
+            ->assertSet('selectedRecipientCount', 3)
+            ->set('sendOwnerships', ['ללא בעלות'])
+            ->assertSet('selectedRecipientCount', 1)
+            ->set('sendOwnerships', ['חינוך עצמאי'])
+            ->assertSet('selectedRecipientCount', 1)
+            ->set('sendSubject', 'לחינוך עצמאי בלבד')
+            ->set('sendBody', 'שלום')
+            ->call('send', true)
+            ->assertSet('sendError', null);
+
+        $send = \App\Models\MailingListSend::firstOrFail();
+        $this->assertSame(['חינוך עצמאי'], $send->ownership_filter);
+        $this->assertSame(1, $send->recipient_count);
+        $this->assertSame([$independent->contacts()->value('email')], array_column($send->recipients(), 'email'));
+        $this->assertSame('חינוך עצמאי', $send->ownershipLabel());
+    }
+
     public function test_the_former_subscribers_list_reaches_only_customers_whose_subscription_ended_or_was_cancelled(): void
     {
         \Illuminate\Support\Facades\Queue::fake();

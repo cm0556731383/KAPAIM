@@ -69,10 +69,10 @@ class MailingList extends Model
      * @param  iterable<MailingList>  $lists
      * @return array<int, array{email: string, name: ?string}>
      */
-    public static function recipientsOf(iterable $lists): array
+    public static function recipientsOf(iterable $lists, ?array $ownerships = null): array
     {
         return collect($lists)
-            ->flatMap(fn (MailingList $list) => $list->recipients())
+            ->flatMap(fn (MailingList $list) => $list->recipients($ownerships))
             ->unique(fn (array $r) => mb_strtolower(trim($r['email'])))
             ->values()
             ->all();
@@ -84,15 +84,23 @@ class MailingList extends Model
      * accounting-only one, Contact::isAccountingOnly()), a supplier's —
      * one entry per address.
      *
+     * $ownerships (2026-12-10) narrows it to schools whose בעלות is one of
+     * these School::OWNERSHIP_OPTIONS ('' = a school with none set); a
+     * supplier has no school, so it's left out. null/[] = no narrowing.
+     *
      * @return array<int, array{email: string, name: ?string}>
      */
-    public function recipients(): array
+    public function recipients(?array $ownerships = null): array
     {
+        $ownerships = $ownerships ? array_map(fn ($o) => (string) $o, $ownerships) : null;
+        $ownedBy = fn (?School $school) => $ownerships === null || in_array((string) ($school?->ownership_name ?? ''), $ownerships, true);
+
         // Former subscribers are worked out from the subscriptions each time
         // (Customer::formerSubscribers()) — no membership rows, so nothing
         // here is ever pushed to Smove's list.
         if ($this->list_type === self::TYPE_FORMER_SUBSCRIPTION) {
             return self::formerSubscriberCustomers()
+                ->filter(fn (Customer $customer) => $ownedBy($customer->school))
                 ->flatMap(fn (Customer $customer) => $customer->contacts->reject(fn ($c) => $c->isAccountingOnly())->map(fn ($c) => ['email' => $c->email, 'name' => $c->name]))
                 ->filter(fn (array $r) => filled($r['email']) && filter_var($r['email'], FILTER_VALIDATE_EMAIL))
                 ->unique(fn (array $r) => mb_strtolower(trim($r['email'])))
@@ -102,8 +110,13 @@ class MailingList extends Model
 
         return $this->memberships()
             ->where('membership_status', MailingMembership::STATUS_ACTIVE)
-            ->with(['lead.school', 'customer.contacts', 'supplier'])
+            ->with(['lead.school', 'customer.contacts', 'customer.school', 'supplier'])
             ->get()
+            ->filter(fn (MailingMembership $m) => $ownerships === null || match (true) {
+                $m->customer_id !== null => $ownedBy($m->customer?->school),
+                $m->lead_id !== null => $ownedBy($m->lead?->school),
+                default => false,
+            })
             // A converted lead's membership keeps its lead_id next to the
             // new customer_id (Lead::convertToCustomer()) — the customer's
             // contacts are who it reaches from then on.
@@ -162,7 +175,7 @@ class MailingList extends Model
     /** @return \Illuminate\Support\Collection<int, Customer> */
     public static function formerSubscriberCustomers()
     {
-        return Customer::formerSubscribers()->with('contacts')->get();
+        return Customer::formerSubscribers()->with(['contacts', 'school'])->get();
     }
 
     /** FR-5.22: one list per catalog PROGRAM, created lazily on first use. */

@@ -49,6 +49,13 @@ class extends Component
 
     /** @var array<int, string> ids of the lists the email goes to */
     public array $sendListIds = [];
+    /**
+     * Only schools of these בעלות (School::OWNERSHIP_OPTIONS, or NO_OWNERSHIP
+     * for a school with none set) — [] = everyone on the lists (2026-12-10).
+     *
+     * @var array<int, string>
+     */
+    public array $sendOwnerships = [];
     /** The template the wording was copied from ('' = written here). */
     public string $sendTemplateId = '';
     public string $sendSubject = '';
@@ -100,7 +107,7 @@ class extends Component
         }
 
         $to = $this->sendListIds
-            ? MailingList::whereIn('id', $this->sendListIds)->get()->map->displayName()->implode(', ')." ({$this->selectedRecipientCount} כתובות)"
+            ? MailingList::whereIn('id', $this->sendListIds)->get()->map->displayName()->implode(', ').$this->ownershipSuffix()." ({$this->selectedRecipientCount} כתובות)"
             : null;
 
         $this->showEmailPreview(new EmailMessage($this->sendSubject, $html), $to);
@@ -127,6 +134,8 @@ class extends Component
             'sendListIds' => ['required', 'array', 'min:1'],
             'sendListIds.*' => ['exists:mailing_lists,id'],
             'sendSubject' => ['required', 'string', 'max:255'],
+            'sendOwnerships' => ['array'],
+            'sendOwnerships.*' => [\Illuminate\Validation\Rule::in($this->ownershipChoices())],
         ], ['sendListIds.required' => 'יש לבחור לפחות רשימה אחת.'], ['sendListIds' => 'רשימות', 'sendSubject' => 'נושא']);
 
         $html = $this->buildBody();
@@ -136,13 +145,16 @@ class extends Component
         }
 
         $lists = MailingList::whereIn('id', $data['sendListIds'])->get();
-        $names = $lists->map->displayName()->implode(', ');
-        $recipientCount = count(MailingList::recipientsOf($lists));
+        $ownerships = $this->ownershipFilter();
+        $names = $lists->map->displayName()->implode(', ').$this->ownershipSuffix();
+        $recipientCount = count(MailingList::recipientsOf($lists, $ownerships));
 
         if ($recipientCount === 0) {
-            $this->sendError = $lists->count() === 1
-                ? "ברשימה \"{$names}\" אין עדיין נמענים עם כתובת דוא\"ל."
-                : 'ברשימות שנבחרו אין עדיין נמענים עם כתובת דוא"ל.';
+            $this->sendError = match (true) {
+                $ownerships !== null => 'ברשימות שנבחרו אין נמענים עם כתובת דוא"ל בבעלות שנבחרה.',
+                $lists->count() === 1 => "ברשימה \"{$names}\" אין עדיין נמענים עם כתובת דוא\"ל.",
+                default => 'ברשימות שנבחרו אין עדיין נמענים עם כתובת דוא"ל.',
+            };
 
             return;
         }
@@ -160,6 +172,7 @@ class extends Component
             'content_type' => $this->sendMode,
             'body_html' => $html,
             'recipient_count' => $recipientCount,
+            'ownership_filter' => $ownerships,
             'status' => MailingListSend::STATUS_QUEUED,
         ]);
         $send->mailingLists()->attach($lists->pluck('id'));
@@ -176,7 +189,7 @@ class extends Component
             $file->delete();
         }
 
-        $this->reset(['sendListIds', 'sendTemplateId', 'sendSubject', 'sendBody', 'sendHtml', 'htmlFile', 'sendFiles', 'sendLinks', 'emailPreview']);
+        $this->reset(['sendListIds', 'sendOwnerships', 'sendTemplateId', 'sendSubject', 'sendBody', 'sendHtml', 'htmlFile', 'sendFiles', 'sendLinks', 'emailPreview']);
         unset($this->sends);
         $this->notifySuccess("המייל נשלח ל-{$recipientCount} נמענים ({$names}). השליחה מתבצעת ברקע.");
     }
@@ -353,7 +366,32 @@ class extends Component
     #[Computed]
     public function selectedRecipientCount(): int
     {
-        return $this->sendListIds ? count(MailingList::recipientsOf(MailingList::whereIn('id', $this->sendListIds)->get())) : 0;
+        return $this->sendListIds ? count(MailingList::recipientsOf(MailingList::whereIn('id', $this->sendListIds)->get(), $this->ownershipFilter())) : 0;
+    }
+
+    /** The ticked בעלות, or null when none is ticked (= no narrowing). */
+    private function ownershipFilter(): ?array
+    {
+        $picked = array_values(array_intersect($this->ownershipChoices(), array_map('strval', $this->sendOwnerships)));
+
+        // Stored and matched as '' = a school with no בעלות set.
+        return $picked ? array_map(fn ($o) => $o === self::NO_OWNERSHIP ? '' : $o, $picked) : null;
+    }
+
+    private const NO_OWNERSHIP = 'ללא בעלות';
+
+    /** The בעלות checkboxes of the send form. */
+    public function ownershipChoices(): array
+    {
+        return [...\App\Models\School::OWNERSHIP_OPTIONS, self::NO_OWNERSHIP];
+    }
+
+    /** " — בעלות: X, Y" after the list names, when a בעלות filter is on. */
+    private function ownershipSuffix(): string
+    {
+        $filter = $this->ownershipFilter();
+
+        return $filter ? ' — בעלות: '.collect($filter)->map(fn ($o) => $o === '' ? 'ללא בעלות' : $o)->implode(', ') : '';
     }
 
     #[Computed]
@@ -483,9 +521,15 @@ class extends Component
                         @endforelse
                     </div>
                 </div>
-                @if ($sendListIds)
-                @endif
                 @error('sendListIds') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+            </div>
+            <div class="full">
+                <label>סינון לפי בעלות</label>
+                <div style="display:flex; gap:var(--sp-md); flex-wrap:wrap">
+                    @foreach ($this->ownershipChoices() as $ownership)
+                        <label style="display:inline-flex; align-items:center; gap:8px; margin:0; font-weight:500; cursor:pointer" wire:key="own-{{ $loop->index }}"><input type="checkbox" value="{{ $ownership }}" wire:model.live="sendOwnerships" style="width:auto; margin:0">{{ $ownership }}</label>
+                    @endforeach
+                </div>
             </div>
             <div class="full">
                 <label for="sendTemplateId">תבנית</label>
@@ -583,7 +627,7 @@ class extends Component
                     @foreach ($this->sends as $send)
                         <tr wire:key="send-{{ $send->id }}">
                             <td class="ltr-num">{{ $send->created_at->format('d/m/Y H:i') }}</td>
-                            <td>{{ $send->listNames() }}</td>
+                            <td>{{ $send->listNames() }}@if ($label = $send->ownershipLabel())<div class="text-text-secondary" style="font-size:var(--fs-caption)">בעלות: {{ $label }}</div>@endif</td>
                             <td>{{ $send->subject }}</td>
                             <td class="ltr-num">{{ $send->recipient_count }}</td>
                             <td>
