@@ -400,7 +400,7 @@ class SubscriptionsTest extends TestCase
 
         $row = fn (Subscription $s) => route('customer-detail', $s->customer_id);
         Livewire::actingAs($this->owner)->test('customers')
-            ->set('filterProgramIds', [(string) $program->id])
+            ->set('filterItems', ['program:'.$program->id])
             ->assertSeeHtml($row($active))
             ->assertDontSeeHtml($row($cancelled))
             ->assertDontSeeHtml($row($other));
@@ -417,8 +417,31 @@ class SubscriptionsTest extends TestCase
 
         $row = fn (Subscription $s) => route('customer-detail', $s->customer_id);
         Livewire::actingAs($this->owner)->test('customers')
-            ->set('filterProgramIds', [(string) $program->id])
+            ->set('filterItems', ['program:'.$program->id])
             ->assertSeeHtml($row($subscriber))
+            ->assertDontSeeHtml($row($other));
+    }
+
+    public function test_the_customers_filter_finds_a_bought_bundle_including_one_inside_a_bigger_bundle(): void
+    {
+        $inner = Bundle::create(['name' => 'מארז לסינון לקוחות', 'price' => 500, 'is_subscription_type' => false, 'is_active' => true]);
+        $direct = $this->openSubscription();
+        $direct->deal->items()->update(['bundle_id' => $inner->id]);
+        $direct->deal->update(['bundle_id' => $inner->id]);
+        $nested = $this->openSubscription();
+        $nested->deal->bundle->includedBundles()->attach($inner->id);
+        $cancelled = $this->openSubscription();
+        $cancelled->deal->bundle->includedBundles()->attach($inner->id);
+        $cancelled->cancel(1, 0, 'בדיקה');
+        $other = $this->openSubscription();
+
+        $row = fn (Subscription $s) => route('customer-detail', $s->customer_id);
+        Livewire::actingAs($this->owner)->test('customers')
+            ->assertSee('מארז לסינון לקוחות')
+            ->set('filterItems', ['bundle:'.$inner->id])
+            ->assertSeeHtml($row($direct))
+            ->assertSeeHtml($row($nested))
+            ->assertDontSeeHtml($row($cancelled))
             ->assertDontSeeHtml($row($other));
     }
 
@@ -438,7 +461,7 @@ class SubscriptionsTest extends TestCase
 
         $row = fn (Subscription $s) => route('customer-detail', $s->customer_id);
         Livewire::actingAs($this->owner)->test('customers')
-            ->set('filterProgramIds', [(string) $firstProgram->id, (string) $secondProgram->id])
+            ->set('filterItems', ['program:'.$firstProgram->id, 'program:'.$secondProgram->id])
             ->assertSeeHtml($row($first))
             ->assertSeeHtml($row($second))
             ->assertDontSeeHtml($row($third))

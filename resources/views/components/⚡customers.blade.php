@@ -2,6 +2,7 @@
 
 use App\Concerns\CleansEmails;
 use App\Concerns\Notifies;
+use App\Models\Bundle;
 use App\Models\Customer;
 use App\Models\Deal;
 use App\Models\Lead;
@@ -31,10 +32,11 @@ class extends Component
     use CleansEmails;
     use Notifies;
 
-    // ===== סינון ===== (city/program/status take several values — nothing ticked means all)
+    // ===== סינון ===== (city/program-or-bundle/status take several values — nothing ticked means all)
     public string $filterName = '';
     public array $filterCities = [];
-    public array $filterProgramIds = [];
+    /** "program:{id}" / "bundle:{id}" — the same encoding as ⚡leads' filterItems. */
+    public array $filterItems = [];
     public string $filterSubscription = '';
     public array $filterStatusIds = [];
 
@@ -279,19 +281,34 @@ class extends Component
             ->with(['school', 'status', 'contacts', 'subscriptions.status'])
             ->when($this->filterName !== '', fn ($q) => $q->whereHas('school', fn ($sq) => $sq->where('name', 'like', '%'.$this->filterName.'%')))
             ->when($this->filterCities, fn ($q) => $q->whereHas('school', fn ($sq) => $sq->whereIn('city', $this->filterCities)))
-            ->when($this->filterProgramIds, function ($q) {
-                $programIds = array_map('intval', $this->filterProgramIds);
+            ->when($this->filterItems, function ($q) {
+                $programIds = $this->filterItemIds('program:');
+                $bundleIds = $this->filterItemIds('bundle:');
 
-                // Bought any of the ticked programs. A program filter also
-                // catches a customer who bought it inside a bundle — an annual
-                // subscription or any other bundle — on a deal that wasn't
-                // cancelled, not only as its own standalone deal.
-                $q->where(function ($outer) use ($programIds) {
-                    $outer->whereHas('deals', fn ($dq) => $dq->withAnyProgram($programIds))
+                $q->where(function ($outer) use ($programIds, $bundleIds) {
+                    // Bought any of the ticked programs. A program filter also
+                    // catches a customer who bought it inside a bundle — an annual
+                    // subscription or any other bundle — on a deal that wasn't
+                    // cancelled, not only as its own standalone deal.
+                    $outer->when($programIds, fn ($o) => $o
+                        ->orWhereHas('deals', fn ($dq) => $dq->withAnyProgram($programIds))
                         ->orWhereHas('deals', fn ($dq) => $dq
                             ->where(fn ($bq) => $bq->whereHas('bundle.programs', fn ($pq) => $pq->whereIn('programs.id', $programIds))
                                 ->orWhereHas('bundle.includedBundles.programs', fn ($pq) => $pq->whereIn('programs.id', $programIds)))
-                            ->whereDoesntHave('status', fn ($stq) => $stq->where('name', Deal::CANCELLED_STATUS_NAME)));
+                            ->whereDoesntHave('status', fn ($stq) => $stq->where('name', Deal::CANCELLED_STATUS_NAME))));
+
+                    // Bought any of the ticked bundles, on a deal that wasn't
+                    // cancelled — as one of the deal's lines, or inside a bigger
+                    // bundle that includes it.
+                    $outer->when($bundleIds, fn ($o) => $o->orWhereHas('deals', fn ($dq) => $dq
+                        ->where(fn ($bq) => $bq
+                            ->whereIn('bundle_id', $bundleIds)
+                            ->orWhereHas('items', fn ($iq) => $iq->whereIn('bundle_id', $bundleIds))
+                            ->orWhereHas('bundle.includedBundles', fn ($ibq) => $ibq->whereIn('bundles.id', $bundleIds))
+                            ->orWhereHas('items.bundle.includedBundles', fn ($ibq) => $ibq->whereIn('bundles.id', $bundleIds)))
+                        ->whereDoesntHave('status', fn ($stq) => $stq->where('name', Deal::CANCELLED_STATUS_NAME))));
+
+                    $outer->when(! $programIds && ! $bundleIds, fn ($o) => $o->whereRaw('1 = 0'));
                 });
             })
             ->when($this->filterSubscription === 'yes', fn ($q) => $q->whereHas(
@@ -316,10 +333,25 @@ class extends Component
             ->distinct()->orderBy('city')->pluck('city');
     }
 
+    /** The ids of the ticked filterItems with this prefix ("program:" / "bundle:"). */
+    private function filterItemIds(string $prefix): array
+    {
+        return collect($this->filterItems)
+            ->filter(fn ($item) => str_starts_with((string) $item, $prefix))
+            ->map(fn ($item) => (int) substr($item, strlen($prefix)))
+            ->values()->all();
+    }
+
     #[Computed]
     public function programs()
     {
         return Program::where('is_active', true)->orderBy('name')->get();
+    }
+
+    #[Computed]
+    public function bundles()
+    {
+        return Bundle::where('is_active', true)->orderBy('name')->get();
     }
 
     #[Computed]
@@ -443,8 +475,11 @@ class extends Component
         </div>
         <x-multi-filter model="filterCities" label="עיר" all-label="כל הערים" :selected="$filterCities"
             :options="$this->cities->combine($this->cities)->all()" />
-        <x-multi-filter model="filterProgramIds" label="תכנית שנרכשה" all-label="כל התוכניות" :selected="$filterProgramIds"
-            :options="$this->programs->pluck('name', 'id')->all()" />
+        <x-multi-filter model="filterItems" label="תוכנית / מארז שנרכש" all-label="כל התוכניות והמארזים" :selected="$filterItems"
+            :groups="[
+                'תוכניות' => $this->programs->mapWithKeys(fn ($p) => ['program:'.$p->id => $p->name])->all(),
+                'מארזים' => $this->bundles->mapWithKeys(fn ($b) => ['bundle:'.$b->id => $b->name])->all(),
+            ]" />
         <div>
             <label for="filterSubscription">מנוי</label>
             <select id="filterSubscription" wire:model.live="filterSubscription">

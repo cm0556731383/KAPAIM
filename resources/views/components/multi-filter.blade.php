@@ -3,9 +3,10 @@
     button opening a panel of checkboxes, bound (wire:model.live) to an array
     property of the page's component. Nothing ticked means "all".
     $options: value => label, or $groups: group label => (value => label).
-    searchable: adds a box at the top of the panel that narrows the list as you type.
+    A box at the top of the panel narrows the list as you type (every filter,
+    business owner's request 2026-12-13); :searchable="false" turns it off.
 --}}
-@props(['model', 'label', 'allLabel', 'selected' => [], 'options' => [], 'groups' => [], 'searchable' => false])
+@props(['model', 'label', 'allLabel', 'selected' => [], 'options' => [], 'groups' => [], 'searchable' => true])
 
 @php
     $groups = $groups ?: ['' => $options];

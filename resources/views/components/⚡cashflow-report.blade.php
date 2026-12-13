@@ -234,23 +234,26 @@ class extends Component
         @foreach ([['key' => 'years', 'title' => 'שנים', 'all' => 'כל השנים', 'plural' => 'שנים'],
                    ['key' => 'months', 'title' => 'חודשים', 'all' => 'כל החודשים', 'plural' => 'חודשים'],
                    ['key' => 'sources', 'title' => 'תוכניות', 'all' => 'כל התוכניות', 'plural' => 'תוכניות']] as $filter)
-            <div class="rp-dd" x-data="{ open: false }" x-on:click.outside="open = false" x-on:keydown.escape="open = false">
-                <button type="button" class="rp-dd-btn {{ $this->{$filter['key']} ? 'is-set' : '' }}" x-on:click="open = ! open" :aria-expanded="open">
+            @php($filterLabels = array_map('strval', array_values($this->filterOptions()[$filter['key']])))
+            <div class="rp-dd" x-data="{ open: false, q: '', matches(text) { return text.toLowerCase().includes(this.q.trim().toLowerCase()) } }" x-on:click.outside="open = false" x-on:keydown.escape="open = false">
+                <button type="button" class="rp-dd-btn {{ $this->{$filter['key']} ? 'is-set' : '' }}" x-on:click="open = ! open; if (open) $nextTick(() => $refs.search.focus())" :aria-expanded="open">
                     <span class="rp-dd-title">{{ $filter['title'] }}</span>
                     <span class="rp-dd-value">{{ $this->filterSummary($filter['key'], $filter['all'], $filter['plural']) }}</span>
                     <svg class="rp-dd-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 6 4 4 4-4"/></svg>
                 </button>
                 <div class="rp-dd-panel" x-show="open" x-cloak x-transition.opacity.duration.100ms>
+                    <input type="search" class="multi-filter-search" x-ref="search" x-model="q" placeholder="חיפוש..." aria-label="חיפוש ב{{ $filter['title'] }}">
                     <button type="button" class="rp-dd-item rp-dd-all" role="menuitemcheckbox" aria-checked="{{ $this->{$filter['key']} ? 'false' : 'true' }}" wire:click="selectAll('{{ $filter['key'] }}')">
                         <span class="rp-box"></span>הכל
                     </button>
                     <div class="rp-dd-list {{ $filter['key'] === 'months' ? 'rp-dd-cols' : '' }}">
                         @foreach ($this->filterOptions()[$filter['key']] as $value => $label)
-                            <button type="button" class="rp-dd-item" role="menuitemcheckbox" aria-checked="{{ $isOn($filter['key'], $value) ? 'true' : 'false' }}" wire:key="{{ $filter['key'] }}-{{ $value }}" wire:click="toggleFilter('{{ $filter['key'] }}', '{{ $value }}')">
+                            <button type="button" class="rp-dd-item" role="menuitemcheckbox" aria-checked="{{ $isOn($filter['key'], $value) ? 'true' : 'false' }}" wire:key="{{ $filter['key'] }}-{{ $value }}" wire:click="toggleFilter('{{ $filter['key'] }}', '{{ $value }}')" x-show="matches(@js((string) $label))">
                                 <span class="rp-box"></span>{{ $label }}
                             </button>
                         @endforeach
                     </div>
+                    <div class="multi-filter-empty" x-show="q.trim() !== '' && ! @js($filterLabels).some(l => matches(l))">לא נמצאו תוצאות</div>
                 </div>
             </div>
         @endforeach
