@@ -304,8 +304,8 @@ class extends Component
                         ->where(fn ($bq) => $bq
                             ->whereIn('bundle_id', $bundleIds)
                             ->orWhereHas('items', fn ($iq) => $iq->whereIn('bundle_id', $bundleIds))
-                            ->orWhereHas('bundle.includedBundles', fn ($ibq) => $ibq->whereIn('bundles.id', $bundleIds))
-                            ->orWhereHas('items.bundle.includedBundles', fn ($ibq) => $ibq->whereIn('bundles.id', $bundleIds)))
+                            ->orWhereHas('bundle.includedBundles', fn ($ibq) => $ibq->whereIn('bundle_bundle.child_bundle_id', $bundleIds))
+                            ->orWhereHas('items.bundle.includedBundles', fn ($ibq) => $ibq->whereIn('bundle_bundle.child_bundle_id', $bundleIds)))
                         ->whereDoesntHave('status', fn ($stq) => $stq->where('name', Deal::CANCELLED_STATUS_NAME))));
 
                     $outer->when(! $programIds && ! $bundleIds, fn ($o) => $o->whereRaw('1 = 0'));
