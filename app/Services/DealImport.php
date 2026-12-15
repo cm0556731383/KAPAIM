@@ -236,7 +236,7 @@ class DealImport
             ['• את הלקוחה ואת הפריטים בוחרים מהרשימות הנפתחות — לקוחות שכבר במערכת, ותוכניות ומארזים פעילים בקטלוג. לקוחה חדשה מוסיפים קודם ביבוא הלקוחות.'],
             ['• עמודות המסומנות ב־* (ובצבע כתום) הן חובה.'],
             ['• סכום ריק = המחיר בקטלוג לפי מספר הכיתות בשנתון, כמו בעסקה שנפתחת בכרטיס הלקוחה.'],
-            ['• עסקה עם מארז מנוי פותחת מנוי לשנת הלימודים של המארז, וכל עסקה מצרפת את הלקוחה לרשימות התפוצה — בדיוק כמו עסקה ידנית.'],
+            ['• עסקה עם מארז מנוי פותחת מנוי לשנת הלימודים של המארז. מנוי משנה שכבר הסתיימה נרשם כמנוי שהסתיים, בלי רשימות תפוצה. כל עסקה אחרת מצרפת את הלקוחה לרשימות התפוצה — בדיוק כמו עסקה ידנית.'],
             ['• מסמכים שכבר נשלחו או נחתמו לפני המערכת (הצעת מחיר, טופס הזמנה, חוזה, חשבונית) — בוחרים להם מצב ותאריך בעמודות המסמכים. הם רק נרשמים בעסקה: שום דבר לא נשלח ללקוחה ולא מופק ב־SUMIT, והמערכת ממשיכה מהם (למשל הפקת חשבונית אחרי חוזה שנחתם).'],
             ['• תשלומים שכבר התקבלו (עד '.self::PAYMENTS.' לעסקה) — אמצעי, סכום, תאריך ואסמכתא (מספר קבלה). כל תשלום נרשם עם קבלה שהופקה מחוץ למערכת, ולכן צריך לסמן לעסקה גם חשבונית. שום דבר לא נשלח ללקוחה ולא מופק ב־SUMIT.'],
             ['• כל עסקה נפתחת בסטטוס "פתוחה" — "נשלחה חשבונית" כשנרשמה לה חשבונית, ו"שולמה" כשהתשלומים מכסים את הסכום.'],
@@ -401,7 +401,8 @@ class DealImport
                 }
             }
 
-            // Subscription bundles: one per deal, its year not over, not one the customer already has active.
+            // Subscription bundles: one per deal, not one the customer already has active.
+            // A past school year is fine here (2026-12-15): it's recorded as an ended subscription.
             $subscriptionItems = array_values(array_filter($items, fn ($i) => $i['bundle']?->is_subscription_type));
 
             if (count($subscriptionItems) > 1) {
@@ -411,9 +412,7 @@ class DealImport
             if ($subscription = $subscriptionItems[0]['bundle'] ?? null) {
                 $key = "item{$subscriptionItems[0]['n']}";
 
-                if ($subscription->schoolYearHasEnded()) {
-                    $errors[$key] = "שנת הלימודים של מארז המנוי ({$subscription->schoolYearLabel()}) כבר הסתיימה — לא ניתן למכור אותו.";
-                } elseif ($customer && $customer->subscriptions()->whereHas('deal', fn ($q) => $q->withItem($subscription))->get()->contains->isActive()) {
+                if ($customer && $customer->subscriptions()->whereHas('deal', fn ($q) => $q->withItem($subscription))->get()->contains->isActive()) {
                     $errors[$key] = 'ללקוחה כבר יש מנוי פעיל במארז זה.';
                 } elseif ($customer && isset($seenSubscriptions[$customer->id][$subscription->id])) {
                     $errors[$key] = "מארז המנוי הזה כבר נמכר ללקוחה בשורה {$seenSubscriptions[$customer->id][$subscription->id]} בקובץ.";
@@ -709,6 +708,7 @@ class DealImport
                     $data['payment_method_id'],
                     $data['purchased_at'] ? Carbon::parse($data['purchased_at'], 'Asia/Jerusalem')->setTime(12, 0) : null,
                     $data['class_tier'],
+                    allowEndedSchoolYear: true,
                 );
 
                 if ($data['students_count'] !== null) {

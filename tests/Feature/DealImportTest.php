@@ -244,9 +244,27 @@ class DealImportTest extends TestCase
 
         $invalid = collect($component->get('dealCheck.invalid'))->keyBy('row');
         $this->assertSame('ללקוחה כבר יש מנוי פעיל במארז זה.', $invalid[2]['fields']['item1']['message']);
-        $this->assertStringContainsString('כבר הסתיימה', $invalid[3]['fields']['item1']['message']);
         $this->assertStringContainsString('כבר נמכר ללקוחה בשורה 4', $invalid[5]['fields']['item1']['message']);
-        $this->assertSame([4], array_column($component->get('dealCheck.valid'), 'row'));
+        $this->assertSame([3, 4], array_column($component->get('dealCheck.valid'), 'row'));
+    }
+
+    /** 2026-12-15: a past year's subscription is imported as an ended subscription, joining no mailing list. */
+    public function test_a_past_school_year_subscription_is_imported_as_ended(): void
+    {
+        Http::fake();
+        Bundle::create(['name' => 'מנוי תשפ"ה', 'price' => 4000, 'is_subscription_type' => true, 'school_year' => 5785, 'is_active' => true]);
+        $memberships = \App\Models\MailingMembership::count();
+
+        $this->screen()
+            ->set('dealFile', $this->filledFile([['customer' => 'נועם', 'purchased_at' => '01/09/2024', 'item1' => 'מארז: מנוי תשפ"ה']]))
+            ->call('checkDealImport')
+            ->assertSet('dealCheck.invalid', [])
+            ->call('runDealImport');
+
+        $subscription = $this->noam->deals()->sole()->subscription;
+        $this->assertSame(\App\Models\Subscription::ENDED_STATUS_NAME, $subscription->status->name);
+        $this->assertNotNull($subscription->end_date);
+        $this->assertSame($memberships, \App\Models\MailingMembership::count());
     }
 
     /** 2026-11-25: documents sent / signed before the system are recorded with the deal — nothing is sent or issued. */

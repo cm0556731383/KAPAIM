@@ -369,6 +369,7 @@ class Deal extends Model
         ?\DateTimeInterface $purchasedAt = null,
         ?string $classTier = null,
         ?float $discountPercent = null,
+        bool $allowEndedSchoolYear = false,
     ): self {
         $discountPercent = (float) $discountPercent > 0 ? round((float) $discountPercent, 2) : null;
 
@@ -383,8 +384,9 @@ class Deal extends Model
         foreach ($lines as $line) {
             $bundle = $line['bundle'];
 
-            // A subscription bundle whose school year is over can't be sold (2026-11-24).
-            if ($bundle?->is_subscription_type && $bundle->schoolYearHasEnded()) {
+            // A subscription bundle whose school year is over can't be sold (2026-11-24) —
+            // except a past subscription recorded by the deals import (2026-12-15).
+            if ($bundle?->is_subscription_type && $bundle->schoolYearHasEnded() && ! $allowEndedSchoolYear) {
                 throw new RuntimeException("שנת הלימודים של המארז \"{$bundle->name}\" ({$bundle->schoolYearLabel()}) כבר הסתיימה — לא ניתן למכור אותו.");
             }
 
@@ -419,16 +421,29 @@ class Deal extends Model
 
             if ($subscriptionLine = collect($lines)->first(fn ($line) => $line['bundle']?->is_subscription_type)) {
                 $deal->openSubscriptionIfApplicable($subscriptionLine['bundle'], self::afterDiscount($subscriptionLine['amount'], $discountPercent));
+
+                // A past year's subscription (deals import) is recorded already ended.
+                if ($subscriptionLine['bundle']->schoolYearHasEnded()) {
+                    $subscription = $deal->subscription()->sole();
+                    $subscription->update([
+                        'status_id' => StatusDefinition::firstOrCreate(
+                            ['scope' => 'subscription', 'name' => Subscription::ENDED_STATUS_NAME],
+                            ['is_active' => true, 'sort_order' => 2],
+                        )->id,
+                        'end_date' => $subscription->periodEndDate()->toDateString(),
+                    ]);
+                }
             }
 
             return $deal;
         });
 
-        // Mailing lists (Smove calls) once the deal is saved — as before.
+        // Mailing lists (Smove calls) once the deal is saved — as before. A
+        // subscription whose school year is over joins no list: it's history.
         foreach ($lines as $line) {
             if ($line['program']) {
                 $deal->assignMailingListsForProgramPurchase($line['program']);
-            } elseif ($line['bundle']->is_subscription_type) {
+            } elseif ($line['bundle']->is_subscription_type && ! $line['bundle']->schoolYearHasEnded()) {
                 $deal->assignMailingListsForBundlePurchase($line['bundle']);
             }
         }
