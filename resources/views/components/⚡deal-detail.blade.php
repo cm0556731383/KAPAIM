@@ -79,6 +79,9 @@ class extends Component
     /** Discount percent (2026-12-02) — agreedAmount above is the price before it. */
     public string $discountPercent = '';
 
+    /** "כולל מע\"מ" (2026-12-16) — agreed_amount then includes VAT, the invoice comes from a licensed dealer. */
+    public bool $includesVat = false;
+
     public string $paymentMethodId = '';
 
     /** FR-8.19 conflict error — a friendly banner, not a silent overwrite. */
@@ -264,6 +267,7 @@ class extends Component
         $this->syncFields();
         // Locked once SUMIT issued anything for the deal (Deal::lockToBusinessEntity()).
         $this->invoiceBusinessEntityId = (string) ($this->deal->business_entity_id ?? '');
+        $this->preselectInvoiceEntity();
         // Set by ⚡document-view when a failed Summit issuance deleted the invoice draft.
         $this->documentError = session('documentError');
         $this->payMethodId = (string) ($this->deal->payment_method_id ?? '');
@@ -300,6 +304,7 @@ class extends Component
         $this->specialRequest = (string) $this->deal->special_request;
         $this->orderPurpose = (string) $this->deal->order_purpose;
         $this->isPastDeal = (bool) $this->deal->is_past_deal;
+        $this->includesVat = $this->deal->includesVat();
         $this->studentsCount = (string) ($this->deal->students_count ?? '');
         $this->pricedPerStudent = $this->deal->isPricedPerStudent();
         $this->pricePerStudent = $this->pricedPerStudent ? (string) (float) $this->deal->price_per_student : '';
@@ -359,6 +364,7 @@ class extends Component
             'paymentMethodId' => ['nullable', 'exists:payment_methods,id'],
             'studentsCount' => ['nullable', 'integer', 'min:0'],
             'discountPercent' => ['nullable', 'numeric', 'min:0', 'lt:100'],
+            'includesVat' => ['boolean'],
         ], [], ['agreedAmount' => 'סכום מוסכם', 'studentsCount' => 'מספר תלמידות', 'orderPurpose' => 'מטרת ההזמנה', 'discountPercent' => 'אחוז הנחה']);
 
         $lockReason = $this->deal->amountLockReason();
@@ -367,10 +373,18 @@ class extends Component
         // agreedAmount is the price before the discount — the lines' sum.
         $grossChanged = abs((float) $data['agreedAmount'] - $this->deal->amountBeforeDiscount()) >= 0.005;
         $discountChanged = abs((float) $discountPercent - (float) $this->deal->discount_percent) >= 0.005;
-        $agreed = Deal::afterDiscount($data['agreedAmount'], $discountPercent);
+        $vatChanged = (bool) $data['includesVat'] !== $this->deal->includesVat();
+        $vatPercent = ! $data['includesVat'] ? null : ($vatChanged ? Deal::VAT_PERCENT : (float) $this->deal->vat_percent);
+        $agreed = Deal::finalAmount($data['agreedAmount'], $discountPercent, $vatPercent);
 
         if ($lockReason && ($grossChanged || $discountChanged)) {
             $this->addError($grossChanged ? 'agreedAmount' : 'discountPercent', $lockReason);
+
+            return;
+        }
+
+        if ($vatChanged && ($vatLock = $this->deal->vatLockReason((bool) $data['includesVat']))) {
+            $this->addError('includesVat', $vatLock);
 
             return;
         }
@@ -390,6 +404,7 @@ class extends Component
             $this->deal->updateDetailsWithLock($this->loadedVersion, [
                 'agreed_amount' => $agreed,
                 'discount_percent' => $discountPercent,
+                'vat_percent' => $vatPercent,
                 'special_request' => $data['specialRequest'] ?: null,
                 'order_purpose' => trim((string) $data['orderPurpose']) ?: null,
                 'is_past_deal' => (bool) $data['isPastDeal'],
@@ -403,11 +418,11 @@ class extends Component
             return;
         }
 
-        if ($grossChanged || $discountChanged) {
+        if ($grossChanged || $discountChanged || $vatChanged) {
             $this->deal->refresh()->syncSubscriptionPrice();
         }
 
-        $activityLogger->log('deal.updated', "עודכנו פרטי עסקה #{$this->deal->id}".($discountChanged ? ($discountPercent ? " — הנחה {$this->deal->discountLabel()}" : ' — ההנחה הוסרה') : ''), [
+        $activityLogger->log('deal.updated', "עודכנו פרטי עסקה #{$this->deal->id}".($discountChanged ? ($discountPercent ? " — הנחה {$this->deal->discountLabel()}" : ' — ההנחה הוסרה') : '').($vatChanged ? ($vatPercent ? ' — כולל מע"מ' : ' — ללא מע"מ') : ''), [
             'deal_id' => $this->deal->id, 'customer_id' => $this->deal->customer_id,
         ]);
 
@@ -418,6 +433,7 @@ class extends Component
         }
 
         $this->deal->refresh()->load('paymentMethod', 'items.program', 'items.bundle');
+        $this->preselectInvoiceEntity();
         $this->syncFields();
     }
 
@@ -658,6 +674,26 @@ class extends Component
     public function documents()
     {
         return $this->deal->documents()->with(['documentTemplate', 'status'])->get();
+    }
+
+    /**
+     * 2026-12-16: the entity follows "כולל מע"מ" — a licensed dealer with VAT,
+     * an exempt one without; when exactly one fits it's picked by itself.
+     */
+    private function preselectInvoiceEntity(): void
+    {
+        if ($this->deal->business_entity_id) {
+            return;
+        }
+
+        $current = $this->activeBusinessEntities->firstWhere('id', (int) $this->invoiceBusinessEntityId);
+
+        if ($current && $this->deal->entityFitsVat($current)) {
+            return;
+        }
+
+        $fitting = $this->activeBusinessEntities->filter(fn ($entity) => $this->deal->entityFitsVat($entity));
+        $this->invoiceBusinessEntityId = $fitting->count() === 1 ? (string) $fitting->first()->id : '';
     }
 
     #[Computed]
@@ -1701,6 +1737,14 @@ class extends Component
                             <div style="font-size: var(--fs-caption); margin-top: 4px;">אחרי הנחה: <strong class="ltr-num">₪{{ number_format(\App\Models\Deal::afterDiscount($agreedAmount, $discountPercent), 2) }}</strong></div>
                         @endif
                     </div>
+                    <div>
+                        <span class="checkbox-row" style="margin-top: 26px"><input type="checkbox" id="includesVat" wire:model.live="includesVat" @disabled($deal->vatLockReason(! $deal->includesVat()))><label for="includesVat" style="margin:0">כולל מע"מ</label></span>
+                        @error('includesVat') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                        @if ($includesVat && is_numeric($agreedAmount))
+                            @php $vatRate = $deal->includesVat() ? $deal->vat_percent : \App\Models\Deal::VAT_PERCENT; @endphp
+                            <div style="font-size: var(--fs-caption); margin-top: 4px;">סה"כ כולל מע"מ: <strong class="ltr-num">₪{{ number_format(\App\Models\Deal::finalAmount($agreedAmount, is_numeric($discountPercent) ? $discountPercent : 0, $vatRate), 2) }}</strong></div>
+                        @endif
+                    </div>
                     @if ($this->isFormerSubscriber)
                         <div class="full"><span class="badge badge-warning" style="font-size: var(--fs-small); padding: 4px 10px;">מנויה לשעבר — זכאית לאחוז הנחה</span></div>
                     @endif
@@ -1821,7 +1865,7 @@ class extends Component
                             <label for="invoiceBusinessEntityId" style="margin-bottom:4px">עוסק @if ($deal->business_entity_id)<span class="scope-pill" title="לעסקה כבר הופקו מסמכים ב-SUMIT מעוסק זה — כל מסמכי העסקה מופקים ממנו">נעול לעסקה</span>@endif</label>
                             <select id="invoiceBusinessEntityId" wire:model="invoiceBusinessEntityId" style="min-width:220px" @disabled($deal->business_entity_id)>
                                 <option value="">בחרו עוסק</option>
-                                @foreach ($this->activeBusinessEntities as $entity)
+                                @foreach ($this->activeBusinessEntities->filter(fn ($entity) => $deal->entityFitsVat($entity) || $entity->id === $deal->business_entity_id) as $entity)
                                     <option value="{{ $entity->id }}">{{ $entity->name }} — {{ $entity->classification }}</option>
                                 @endforeach
                             </select>
@@ -2032,7 +2076,7 @@ class extends Component
 
 
         <div class="pay-summary">
-            <div class="cell"><div class="k">סכום עסקה{{ $deal->hasDiscount() ? ' (אחרי '.$deal->discountLabel().' הנחה)' : '' }}</div><div class="v ltr-num">₪{{ number_format((float) $deal->agreed_amount, 0) }}</div></div>
+            <div class="cell"><div class="k">סכום עסקה{{ $deal->hasDiscount() ? ' (אחרי '.$deal->discountLabel().' הנחה)' : '' }}{{ $deal->includesVat() ? ' כולל מע"מ' : '' }}</div><div class="v ltr-num">₪{{ number_format((float) $deal->agreed_amount, 0) }}</div></div>
             @if ($credited > 0)
                 @php $issuedCredit = $deal->issuedCreditTotal(); @endphp
                 <div class="cell"><div class="k">זוכה{{ $issuedCredit <= 0 ? ' (חשבונית הזיכוי טרם הופקה)' : ($issuedCredit < $credited - 0.005 ? ' (חשבונית זיכוי הופקה על ₪'.number_format($issuedCredit, 0).')' : '') }}</div><div class="v ltr-num">₪{{ number_format($credited, 0) }}</div></div>

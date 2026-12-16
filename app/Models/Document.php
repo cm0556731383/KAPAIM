@@ -281,6 +281,13 @@ class Document extends Model
             if (! $businessEntity || ! $businessEntity->is_active) {
                 throw new RuntimeException('העוסק שנבחר אינו פעיל — לא ניתן להפיק חשבונית ממנו.');
             }
+
+            // 2026-12-16: a deal with VAT is invoiced by a licensed dealer, one without by an exempt one.
+            if (! $deal->entityFitsVat($businessEntity)) {
+                throw new RuntimeException($deal->includesVat()
+                    ? 'העסקה כוללת מע"מ — יש להפיק את החשבונית מעוסק מורשה.'
+                    : 'העסקה אינה כוללת מע"מ — יש להפיק את החשבונית מעוסק פטור.');
+            }
         }
 
         // A credit note is issued from the deal's entity — the one it's locked
@@ -317,6 +324,7 @@ class Document extends Model
             foreach ($deal->invoiceLines(DocumentLinkedFields::invoiceName($deal)) as $line) {
                 $document->addLine($line['description'], $line['amount']);
             }
+            // addLine() adds the deal's VAT line (syncVatLine()).
         }
 
         return $document;
@@ -1514,14 +1522,54 @@ class Document extends Model
             throw new RuntimeException('כל שורת פירוט חייבת לכלול תיאור וסכום.');
         }
 
-        $nextSort = (int) $this->lines()->max('sort_order') + 1;
+        $nextSort = (int) $this->lines()->where('is_vat', false)->max('sort_order') + 1;
 
-        return $this->lines()->create([
+        $line = $this->lines()->create([
             'description' => $description,
             'quantity' => $quantity,
             'unit_price' => $unitPrice ?? ($quantity > 0 ? $amount / $quantity : $amount),
             'amount' => $amount,
             'sort_order' => $nextSort,
+        ]);
+
+        $this->syncVatLine();
+
+        return $line;
+    }
+
+    /**
+     * 2026-12-16: an invoice of a deal that includes VAT ends with one
+     * automatic "מע"מ X%" line — the VAT on its other lines — so its total
+     * is the deal's final price. Recomputed whenever a line is added or
+     * removed; never edited by hand. SUMIT gets the other lines and adds
+     * the VAT itself (SummitClient::issueInvoice()).
+     */
+    public function syncVatLine(): void
+    {
+        if ($this->document_type !== 'invoice' || $this->sent_at || ! $this->deal) {
+            return;
+        }
+
+        $this->lines()->where('is_vat', true)->delete();
+
+        if (! $this->deal->includesVat()) {
+            return;
+        }
+
+        $net = (float) $this->lines()->where('is_vat', false)->sum('amount');
+        $vat = round(Deal::withVat($net, $this->deal->vat_percent) - $net, 2);
+
+        if (abs($vat) < 0.005) {
+            return;
+        }
+
+        $this->lines()->create([
+            'description' => 'מע"מ '.$this->deal->vatLabel(),
+            'quantity' => 1,
+            'unit_price' => $vat,
+            'amount' => $vat,
+            'is_vat' => true,
+            'sort_order' => (int) $this->lines()->max('sort_order') + 1,
         ]);
     }
 
@@ -1534,7 +1582,14 @@ class Document extends Model
             throw new RuntimeException('לא ניתן לערוך את פירוט החשבונית לאחר שנשלחה.');
         }
 
-        $this->lines()->where('id', $lineId)->firstOrFail()->delete();
+        $line = $this->lines()->where('id', $lineId)->firstOrFail();
+
+        if ($line->is_vat) {
+            throw new RuntimeException('שורת המע"מ מחושבת אוטומטית מסכום שאר השורות — לא ניתן להסיר אותה.');
+        }
+
+        $line->delete();
+        $this->syncVatLine();
     }
 
     /** FR-4.19: always computed from line items — never a manually-set column. */

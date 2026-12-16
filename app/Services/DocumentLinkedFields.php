@@ -57,6 +57,9 @@ class DocumentLinkedFields
         'deal.price_per_student' => 'מחיר לתלמידה',
         'deal.discount_percent' => 'אחוז הנחה',
         'deal.amount_before_discount' => 'סכום לפני הנחה',
+        'deal.vat_percent' => 'אחוז מע"מ',
+        'deal.vat_amount' => 'סכום המע"מ',
+        'deal.amount_before_vat' => 'סכום לפני מע"מ',
         'deal.class_tier' => 'מספר כיתות (לפיו המחיר)',
         'deal.list_price' => 'מחיר מחירון',
         'deal.discount' => 'הנחה (מחיר מחירון פחות הסכום המוסכם)',
@@ -237,6 +240,9 @@ class DocumentLinkedFields
             'deal.price_per_student' => self::money($deal->price_per_student),
             'deal.discount_percent' => $deal->hasDiscount() ? $deal->discountLabel() : null,
             'deal.amount_before_discount' => self::money($deal->amountBeforeDiscount()),
+            'deal.vat_percent' => $deal->includesVat() ? $deal->vatLabel() : null,
+            'deal.vat_amount' => $deal->includesVat() ? self::money($deal->vatAmount()) : null,
+            'deal.amount_before_vat' => self::money($deal->amountBeforeVat()),
             'deal.class_tier' => $deal->class_tier ? (\App\Models\Program::CLASS_TIERS[$deal->class_tier] ?? $deal->class_tier) : null,
             'deal.list_price' => self::money($listPrice),
             'deal.discount' => $listPrice !== null && (float) $listPrice > (float) $deal->agreed_amount
@@ -301,7 +307,7 @@ class DocumentLinkedFields
             if ($amount > 0 && abs($amount - $deal->amountBeforeDiscount()) >= 0.005
                 && ! $deal->amountLockReason() && $deal->items()->count() <= 1) {
                 $deal->items()->first()?->update(['amount' => $amount]);
-                $deal->update(['agreed_amount' => Deal::afterDiscount($amount, $deal->discount_percent)]);
+                $deal->update(['agreed_amount' => Deal::finalAmount($amount, $deal->discount_percent, $deal->vat_percent)]);
             }
         }
     }
@@ -456,7 +462,9 @@ class DocumentLinkedFields
      */
     private static function priceText(Deal $deal): ?string
     {
-        $total = self::money($deal->agreed_amount);
+        // With VAT (2026-12-16) every sum is before it, followed by "+ מע"מ".
+        $vat = $deal->includesVat() ? ' + מע"מ' : '';
+        $total = self::money($deal->amountBeforeVat());
 
         if ($total === null) {
             return null;
@@ -464,15 +472,15 @@ class DocumentLinkedFields
 
         // With a discount: the price before it, then "בניכוי X% הנחה: <after> ש"ח".
         $discount = $deal->hasDiscount()
-            ? ', בניכוי '.$deal->discountLabel()." הנחה: {$total} ש\"ח"
+            ? ', בניכוי '.$deal->discountLabel()." הנחה: {$total} ש\"ח{$vat}"
             : '';
         $before = $deal->hasDiscount() ? self::money($deal->amountBeforeDiscount()) : $total;
 
         if (! $deal->isPricedPerStudent()) {
-            return "{$before} ש\"ח{$discount}";
+            return "{$before} ש\"ח{$vat}{$discount}";
         }
 
-        return self::money($deal->price_per_student)." ש\"ח לתלמידה בהתאם למספר התלמידות, סה\"כ {$before} ש\"ח{$discount}";
+        return self::money($deal->price_per_student)." ש\"ח{$vat} לתלמידה בהתאם למספר התלמידות, סה\"כ {$before} ש\"ח{$vat}{$discount}";
     }
 
     private static function money(mixed $amount): ?string

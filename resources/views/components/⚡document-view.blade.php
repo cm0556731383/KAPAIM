@@ -335,7 +335,7 @@ class extends Component
                                     <td class="ltr-num">₪{{ number_format((float) $line->unit_price, 0) }}</td>
                                     <td class="ltr-num">₪{{ number_format((float) $line->amount, 0) }}</td>
                                     <td>
-                                        @unless ($document->sent_at)
+                                        @unless ($document->sent_at || $line->is_vat)
                                             <button type="button" wire:click="removeLine({{ $line->id }})" class="btn btn-ghost btn-sm">הסרה</button>
                                         @endunless
                                     </td>

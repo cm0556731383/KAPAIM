@@ -29,7 +29,7 @@ use RuntimeException;
  * optimistic locking on `version` (FR-8.19).
  */
 #[Fillable([
-    'customer_id', 'program_id', 'bundle_id', 'status_id', 'agreed_amount', 'students_count', 'price_per_student', 'discount_percent',
+    'customer_id', 'program_id', 'bundle_id', 'status_id', 'agreed_amount', 'students_count', 'price_per_student', 'discount_percent', 'vat_percent',
     'program_price_snapshot', 'bundle_price_snapshot', 'class_tier', 'program_name_snapshot', 'bundle_name_snapshot',
     'payment_method_id', 'special_request', 'order_purpose', 'is_past_deal', 'purchased_at', 'completed_at', 'version',
 ])]
@@ -68,6 +68,7 @@ class Deal extends Model
             'agreed_amount' => 'decimal:2',
             'price_per_student' => 'decimal:2',
             'discount_percent' => 'decimal:2',
+            'vat_percent' => 'decimal:2',
             'program_price_snapshot' => 'decimal:2',
             'bundle_price_snapshot' => 'decimal:2',
             'purchased_at' => 'datetime',
@@ -370,8 +371,10 @@ class Deal extends Model
         ?string $classTier = null,
         ?float $discountPercent = null,
         bool $allowEndedSchoolYear = false,
+        bool $includesVat = false,
     ): self {
         $discountPercent = (float) $discountPercent > 0 ? round((float) $discountPercent, 2) : null;
+        $vatPercent = $includesVat ? self::VAT_PERCENT : null;
 
         // Prices by classes per grade (2026-11-24): the tier picked in the
         // new-deal window, else the one from the customer's school.
@@ -404,12 +407,13 @@ class Deal extends Model
             ['is_active' => true, 'sort_order' => 1],
         );
 
-        $deal = DB::transaction(function () use ($customer, $lines, $classTier, $status, $paymentMethodId, $specialRequest, $purchasedAt, $discountPercent) {
+        $deal = DB::transaction(function () use ($customer, $lines, $classTier, $status, $paymentMethodId, $specialRequest, $purchasedAt, $discountPercent, $vatPercent) {
             $deal = self::create([
                 'customer_id' => $customer->id,
                 'status_id' => $status->id,
-                'agreed_amount' => self::afterDiscount(array_sum(array_column($lines, 'amount')), $discountPercent),
+                'agreed_amount' => self::finalAmount(array_sum(array_column($lines, 'amount')), $discountPercent, $vatPercent),
                 'discount_percent' => $discountPercent,
+                'vat_percent' => $vatPercent,
                 'class_tier' => $classTier,
                 'payment_method_id' => $paymentMethodId,
                 'special_request' => $specialRequest,
@@ -420,7 +424,7 @@ class Deal extends Model
             $deal->writeItems($lines);
 
             if ($subscriptionLine = collect($lines)->first(fn ($line) => $line['bundle']?->is_subscription_type)) {
-                $deal->openSubscriptionIfApplicable($subscriptionLine['bundle'], self::afterDiscount($subscriptionLine['amount'], $discountPercent));
+                $deal->openSubscriptionIfApplicable($subscriptionLine['bundle'], self::finalAmount($subscriptionLine['amount'], $discountPercent, $vatPercent));
 
                 // A past year's subscription (deals import) is recorded already ended.
                 if ($subscriptionLine['bundle']->schoolYearHasEnded()) {
@@ -629,7 +633,7 @@ class Deal extends Model
 
         DB::transaction(function () use ($expectedVersion, $lines) {
             $this->updateDetailsWithLock($expectedVersion, [
-                'agreed_amount' => self::afterDiscount(array_sum(array_column($lines, 'amount')), $this->discount_percent),
+                'agreed_amount' => self::finalAmount(array_sum(array_column($lines, 'amount')), $this->discount_percent, $this->vat_percent),
             ] + self::primaryItemColumns($lines[0]));
 
             $this->items()->delete();
@@ -924,7 +928,73 @@ class Deal extends Model
     /** The discount in shekels — before minus after. */
     public function discountAmount(): float
     {
-        return $this->hasDiscount() ? round($this->amountBeforeDiscount() - (float) $this->agreed_amount, 2) : 0.0;
+        return $this->hasDiscount() ? round($this->amountBeforeDiscount() - $this->amountBeforeVat(), 2) : 0.0;
+    }
+
+    /** Israel's VAT rate, frozen on a deal (vat_percent) when its "כולל מע"מ" is ticked (2026-12-16). */
+    public const VAT_PERCENT = 18.0;
+
+    /** The deal includes VAT: agreed_amount is the final price with it, its invoice comes from a licensed dealer. */
+    public function includesVat(): bool
+    {
+        return (float) $this->vat_percent > 0;
+    }
+
+    /** The price after the discount and before VAT — agreed_amount without its VAT. */
+    public function amountBeforeVat(): float
+    {
+        return $this->includesVat()
+            ? self::afterDiscount($this->amountBeforeDiscount(), $this->discount_percent)
+            : (float) $this->agreed_amount;
+    }
+
+    /** The VAT in shekels — 0 without VAT. */
+    public function vatAmount(): float
+    {
+        return $this->includesVat() ? round((float) $this->agreed_amount - $this->amountBeforeVat(), 2) : 0.0;
+    }
+
+    /** "18%". */
+    public function vatLabel(): string
+    {
+        return rtrim(rtrim(number_format((float) ($this->vat_percent ?: self::VAT_PERCENT), 2, '.', ''), '0'), '.').'%';
+    }
+
+    /** $amount plus $percent % VAT. */
+    public static function withVat(float|string $amount, float|string|null $percent): float
+    {
+        return round((float) $amount * (1 + (float) $percent / 100), 2);
+    }
+
+    /** The final price: $amount less the discount, plus VAT — the deal's agreed_amount. */
+    public static function finalAmount(float|string $amount, float|string|null $discountPercent, float|string|null $vatPercent): float
+    {
+        return self::withVat(self::afterDiscount($amount, $discountPercent), $vatPercent);
+    }
+
+    /**
+     * Why "כולל מע"מ" can no longer change, or null while it can: the amount
+     * is locked, or the deal is already locked to an entity of the other kind.
+     */
+    public function vatLockReason(bool $includesVat): ?string
+    {
+        if ($reason = $this->amountLockReason()) {
+            return $reason;
+        }
+
+        $entity = $this->businessEntity;
+
+        if ($entity && $entity->isExempt() === $includesVat) {
+            return "לעסקה כבר הופקו מסמכים ב-SUMIT מהעוסק \"{$entity->name}\" ({$entity->classification}) — לא ניתן לשנות את סימון המע\"מ.";
+        }
+
+        return null;
+    }
+
+    /** Whether $entity may issue this deal's invoice: a licensed dealer with VAT, an exempt one without (2026-12-16). */
+    public function entityFitsVat(BusinessEntity $entity): bool
+    {
+        return $entity->isExempt() !== $this->includesVat();
     }
 
     /** $amount less $percent %. */
@@ -943,7 +1013,7 @@ class Deal extends Model
         $subscription = $this->subscription;
 
         if ($line && $subscription) {
-            $price = self::afterDiscount($line->amount, $this->discount_percent);
+            $price = self::finalAmount($line->amount, $this->discount_percent, $this->vat_percent);
 
             if (abs($price - (float) $subscription->agreed_price) >= 0.005) {
                 $subscription->update(['agreed_price' => $price]);
@@ -970,8 +1040,11 @@ class Deal extends Model
         $items = $this->items->filter(fn ($item) => (float) $item->amount > 0);
         $discount = $this->discountAmount();
 
-        if ($items->isEmpty() || abs((float) $items->sum('amount') - $discount - (float) $this->agreed_amount) >= 0.005) {
-            return [['description' => $label($this->itemsLabel()), 'amount' => (float) $this->agreed_amount]];
+        // Lines before VAT: an invoice adds its own VAT line (Document::syncVatLine()).
+        $net = $this->amountBeforeVat();
+
+        if ($items->isEmpty() || abs((float) $items->sum('amount') - $discount - $net) >= 0.005) {
+            return [['description' => $label($this->itemsLabel()), 'amount' => $net]];
         }
 
         $lines = $items->map(fn ($item) => ['description' => $label($item->name_snapshot), 'amount' => (float) $item->amount])->values()->all();

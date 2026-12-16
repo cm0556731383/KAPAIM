@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * Build-plan 07 — DOCUMENT_LINE. Only ever created/removed through
  * Document::addLine()/removeLine(), which enforce FR-4.17/FR-4.18/FR-8.10.
  */
-#[Fillable(['document_id', 'description', 'quantity', 'unit_price', 'amount', 'sort_order'])]
+#[Fillable(['document_id', 'description', 'quantity', 'unit_price', 'amount', 'is_vat', 'sort_order'])]
 class DocumentLine extends Model
 {
     use HasFactory;
@@ -22,6 +22,7 @@ class DocumentLine extends Model
             'quantity' => 'decimal:2',
             'unit_price' => 'decimal:2',
             'amount' => 'decimal:2',
+            'is_vat' => 'boolean',
         ];
     }
 

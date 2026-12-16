@@ -144,6 +144,8 @@ class extends Component
     /** Discount percent for the new deal (2026-12-02). */
     public string $dealDiscountPercent = '';
 
+    public bool $dealIncludesVat = false;
+
     public string $dealPaymentMethodId = '';
 
     /** Business-rule error (FR-7.25) from Deal::createForCustomer() (FR-3.3/FR-8.4/FR-8.5). */
@@ -974,6 +976,7 @@ class extends Component
             'dealPaymentMethodId' => ['nullable', 'exists:payment_methods,id'],
             'dealStudentsCount' => ['nullable', 'integer', 'min:0'],
             'dealDiscountPercent' => ['nullable', 'numeric', 'min:0', 'lt:100'],
+            'dealIncludesVat' => ['boolean'],
             'dealClassTier' => ['nullable', \Illuminate\Validation\Rule::in(array_keys(Program::CLASS_TIERS))],
         ], [], DealLines::attributes('dealLines') + ['dealStudentsCount' => 'מספר תלמידות', 'dealClassTier' => 'מספר כיתות', 'dealOrderPurpose' => 'מטרת ההזמנה', 'dealDiscountPercent' => 'אחוז הנחה']);
 
@@ -995,6 +998,7 @@ class extends Component
                 $data['dealPaymentMethodId'] ?: null,
                 classTier: $this->effectiveDealClassTier(),
                 discountPercent: is_numeric($data['dealDiscountPercent']) ? (float) $data['dealDiscountPercent'] : null,
+                includesVat: (bool) $data['dealIncludesVat'],
             );
         } catch (\RuntimeException $e) {
             $this->dealError = $e->getMessage();
@@ -1018,7 +1022,7 @@ class extends Component
             'deal_id' => $deal->id, 'customer_id' => $this->customer->id,
         ]);
 
-        $this->reset(['dealItem', 'dealLines', 'dealClassTier', 'dealDiscountNote', 'dealSpecialRequest', 'dealOrderPurpose', 'dealPaymentMethodId', 'dealStudentsCount', 'dealDiscountPercent']);
+        $this->reset(['dealItem', 'dealLines', 'dealClassTier', 'dealDiscountNote', 'dealSpecialRequest', 'dealOrderPurpose', 'dealPaymentMethodId', 'dealStudentsCount', 'dealDiscountPercent', 'dealIncludesVat']);
         unset($this->deals);
 
         $this->redirect(route('deal-detail', $deal), navigate: false);
@@ -2357,6 +2361,9 @@ class extends Component
                             @if ($this->isFormerSubscriber)
                                 <div style="margin-top: 6px;"><span class="badge badge-warning">מנויה לשעבר — זכאית לאחוז הנחה</span></div>
                             @endif
+                        </div>
+                        <div>
+                            <span class="checkbox-row" style="margin-top: 26px"><input type="checkbox" id="dealIncludesVat" wire:model="dealIncludesVat"><label for="dealIncludesVat" style="margin:0">כולל מע"מ</label></span>
                         </div>
                         <div>
                             <label for="dealPaymentMethodId">אמצעי תשלום</label>

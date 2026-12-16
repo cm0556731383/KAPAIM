@@ -1816,6 +1816,12 @@ class ExternalIntegrationsTest extends TestCase
         $contract = Document::generateFor($deal, $this->createTemplate('contract'));
         $contract->markSigned();
 
+        // A licensed dealer invoices only a deal that includes VAT (2026-12-16) —
+        // the amount stays the final price here, so the test's sums hold.
+        if ($classification !== 'עוסק פטור') {
+            $deal->update(['vat_percent' => Deal::VAT_PERCENT]);
+        }
+
         // Document::generateFor() already adds a line for the deal's agreed amount.
         $invoice = Document::generateFor($deal, $this->createTemplate('invoice'), 'digital', $this->createBusinessEntity($classification)->id);
         $invoice->update(['sent_at' => now()]); // issued — see Deal::issuedInvoice()

@@ -112,11 +112,16 @@ class SummitClient
         // goes out as a חשבון עסקה, and the receipt is issued later as usual.
         $type = $entity->classification === self::EXEMPT_CLASSIFICATION ? self::DOCUMENT_PROFORMA_INVOICE : self::DOCUMENT_INVOICE;
 
-        $data = $this->dataOrFail($this->post($entity, '/accounting/documents/create/', [
+        // A deal with VAT (2026-12-16): its lines go before VAT and SUMIT adds
+        // the VAT itself — the invoice's own "מע"מ" line (is_vat) isn't sent.
+        $withVat = $document->lines->contains('is_vat', true);
+
+        $data = $this->dataOrFail($this->post($entity, '/accounting/documents/create/', array_filter([
             'Details' => $this->documentDetails($type, $document->deal, $email),
             'Items' => $this->documentItems($document),
-            'VATIncluded' => true,
-        ]));
+            'VATIncluded' => ! $withVat,
+            'VATRate' => $withVat ? (float) $document->deal->vat_percent : null,
+        ], fn ($v) => $v !== null)));
         $document->deal->lockToBusinessEntity($entity);
 
         return (string) $data['DocumentID'];
@@ -394,7 +399,7 @@ class SummitClient
 
     private function documentItems(Document $document): array
     {
-        return $document->lines->map(fn ($line) => [
+        return $document->lines->reject(fn ($line) => $line->is_vat)->map(fn ($line) => [
             'Item' => ['Name' => $line->description],
             'Quantity' => (float) $line->quantity,
             'UnitPrice' => (float) $line->unit_price,
@@ -520,7 +525,8 @@ class SummitClient
             return $this->entityFor($invoice->businessEntity, $deal);
         }
 
-        $configured = BusinessEntity::where('is_active', true)->get()->filter->hasSumitCredentials();
+        $configured = BusinessEntity::where('is_active', true)->get()->filter->hasSumitCredentials()
+            ->filter(fn (BusinessEntity $entity) => $deal->entityFitsVat($entity));
 
         if ($configured->count() !== 1) {
             throw new RuntimeException('לעסקה אין עדיין חשבונית, ולכן לא ידוע מאיזו חברה ב-SUMIT לחייב — יש להפיק חשבונית תחילה.');
