@@ -402,6 +402,43 @@ class DealImportTest extends TestCase
         $this->assertSame(0, ExternalOperation::where('operation_type', 'issue_receipt')->count());
     }
 
+    /** 2026-12-16: "כולל מע"מ" — item amounts before VAT, the final price and the external invoice include it. */
+    public function test_a_deal_can_be_imported_with_vat(): void
+    {
+        Http::fake();
+
+        $this->screen()
+            ->set('dealFile', $this->filledFile([
+                [
+                    'customer' => 'אורות', 'purchased_at' => '01/09/2026', 'item1' => 'מארז: מארז בסיס', 'amount1' => '4800',
+                    'includes_vat' => 'כן', 'invoice_state' => 'הופקה ונשלחה', 'pay1_amount' => '5664',
+                ],
+                ['customer' => 'נועם', 'class_tier' => '1–2 כיתות', 'item1' => 'מוגנות', 'includes_vat' => 'לא'],
+            ]))
+            ->call('checkDealImport')
+            ->assertSet('dealCheck.invalid', [])
+            ->assertSee('כולל מע"מ', false)
+            ->call('runDealImport')
+            ->assertSee('נוספו 2 עסקאות');
+
+        $deal = $this->orot->deals()->sole();
+        $this->assertEquals(18, (float) $deal->vat_percent);
+        $this->assertEquals(5664, (float) $deal->agreed_amount);
+        $this->assertEquals(4800, (float) $deal->items->first()->amount);
+        $this->assertEquals(5664, $deal->issuedInvoice()->totalAmount());
+        $this->assertSame(Deal::PAID_STATUS_NAME, $deal->fresh()->status->name);
+
+        $plain = $this->noam->deals()->sole();
+        $this->assertNull($plain->vat_percent);
+        $this->assertEquals(1000, (float) $plain->agreed_amount);
+
+        // Anything but yes / no is an error.
+        $this->screen()
+            ->set('dealFile', $this->filledFile([['customer' => 'אורות', 'item1' => 'מוגנות', 'includes_vat' => 'אולי']]))
+            ->call('checkDealImport')
+            ->assertSee('יש לבחור כן או לא.');
+    }
+
     public function test_a_file_from_the_earlier_template_headings_still_imports(): void
     {
         Http::fake();

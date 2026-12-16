@@ -110,6 +110,7 @@
                                             <td style="font-size:var(--fs-caption)">
                                                 @if ($row['data']['class_tier'])<div>{{ $tierLabels[$row['data']['class_tier']] }}</div>@endif
                                                 @if ($row['data']['students_count'] !== null)<div>{{ $row['data']['students_count'] }} תלמידות</div>@endif
+                                                @if ($row['data']['includes_vat'] ?? false)<div>כולל מע"מ</div>@endif
                                                 @if ($row['data']['payment_method'])<div>{{ $row['data']['payment_method'] }}</div>@endif
                                                 @if ($row['data']['order_purpose'] ?? null)<div>מטרה: {{ \Illuminate\Support\Str::limit($row['data']['order_purpose'], 60) }}</div>@endif
                                                 @if ($row['data']['special_request'])<div>{{ \Illuminate\Support\Str::limit($row['data']['special_request'], 60) }}</div>@endif

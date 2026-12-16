@@ -70,6 +70,7 @@ class DealImport
         }
 
         $columns += [
+            'includes_vat' => ['כולל מע"מ', false, 'בחירה מהרשימה: כן / לא. ריק = לא. כן = סכומי הפריטים הם לפני מע"מ, והמחיר הסופי של העסקה (וכל הגבייה) כולל מע"מ '.rtrim(rtrim(number_format(Deal::VAT_PERCENT, 2, '.', ''), '0'), '.').'%. חשבונית לעסקה כזו מופקת מעוסק מורשה.'],
             'students_count' => ['מספר תלמידות', false, 'מספר שלם, 0 ומעלה.'],
             'payment_method' => ['אמצעי תשלום מתוכנן', false, 'בחירה מהרשימה (אמצעי התשלום שבהגדרות).'],
             'order_purpose' => ['מטרת ההזמנה', false, 'מלל חופשי, לא חובה.'],
@@ -174,6 +175,7 @@ class DealImport
             'customer' => self::customerNames(),
             'class_tier' => array_values(Program::CLASS_TIERS),
             'payment_method' => self::paymentMethodNames(),
+            'includes_vat' => ['כן', 'לא'],
         ];
         $items = self::itemLabels();
 
@@ -355,6 +357,14 @@ class DealImport
                 } elseif ($purchasedAt->isAfter(today())) {
                     $errors['purchased_at'] = 'תאריך עתידי.';
                 }
+            }
+
+            // "כולל מע"מ" (2026-12-16) — yes / no, empty = no.
+            $vatValue = mb_strtolower(trim($v['includes_vat'] ?? ''));
+            $includesVat = in_array($vatValue, self::YES, true);
+
+            if (! $includesVat && ! in_array($vatValue, self::NO, true)) {
+                $errors['includes_vat'] = 'יש לבחור כן או לא.';
             }
 
             $tier = null;
@@ -580,6 +590,7 @@ class DealImport
                     'amount' => $i['amount'],
                 ], $items),
                 'students_count' => $v['students_count'] === '' ? null : (int) $v['students_count'],
+                'includes_vat' => $includesVat,
                 'payment_method_id' => $method?->id,
                 'payment_method' => $method?->name,
                 'special_request' => $v['special_request'] === '' ? null : $v['special_request'],
@@ -709,6 +720,7 @@ class DealImport
                     $data['purchased_at'] ? Carbon::parse($data['purchased_at'], 'Asia/Jerusalem')->setTime(12, 0) : null,
                     $data['class_tier'],
                     allowEndedSchoolYear: true,
+                    includesVat: (bool) ($data['includes_vat'] ?? false),
                 );
 
                 if ($data['students_count'] !== null) {
@@ -815,6 +827,11 @@ class DealImport
     }
 
     /** Headings of earlier templates, still read so files filled in from them import as before. */
+    /** "כולל מע"מ" cells: what counts as yes / no. */
+    private const YES = ['כן', 'yes', 'y', 'true', '1', 'v', '✓'];
+
+    private const NO = ['לא', 'no', 'n', 'false', '0', ''];
+
     private const OLD_HEADERS = [
         'special_request' => ['בקשה מיוחדת / הערות', 'בקשת התאמה מיוחדת'],
         'pay1_receipt' => 'תשלום 1 — מספר קבלה', 'pay2_receipt' => 'תשלום 2 — מספר קבלה', 'pay3_receipt' => 'תשלום 3 — מספר קבלה',
