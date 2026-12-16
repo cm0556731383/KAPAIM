@@ -521,7 +521,9 @@ class SummitClient
 
         $invoice = $deal->issuedInvoice() ?? $deal->documents()->where('document_type', 'invoice')->latest('id')->first();
 
-        if ($invoice) {
+        // An invoice recorded from outside the system has no entity of its own
+        // (until its first receipt picks one) — it falls to the single fitting one below.
+        if ($invoice && ($invoice->business_entity_id || ! $invoice->is_external)) {
             return $this->entityFor($invoice->businessEntity, $deal);
         }
 
@@ -529,7 +531,9 @@ class SummitClient
             ->filter(fn (BusinessEntity $entity) => $deal->entityFitsVat($entity));
 
         if ($configured->count() !== 1) {
-            throw new RuntimeException('לעסקה אין עדיין חשבונית, ולכן לא ידוע מאיזו חברה ב-SUMIT לחייב — יש להפיק חשבונית תחילה.');
+            throw new RuntimeException($invoice
+                ? 'החשבונית הופקה מחוץ למערכת ויש יותר מעוסק מתאים אחד, ולכן לא ידוע מאיזו חברה ב-SUMIT לחייב — יש לרשום את התשלום ידנית ולהפיק עליו קבלה (שם בוחרים את העוסק).'
+                : 'לעסקה אין עדיין חשבונית, ולכן לא ידוע מאיזו חברה ב-SUMIT לחייב — יש להפיק חשבונית תחילה.');
         }
 
         return $this->entityFor($configured->first());

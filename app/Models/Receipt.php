@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -61,7 +62,42 @@ class Receipt extends Model
      *
      * @throws RuntimeException on a business-rule violation.
      */
-    public static function issueFor(Deal $deal, ?Payment $payment, ExternalOperationRunner $runner, SummitClient $summit): self
+    /**
+     * 2026-12-16: an invoice recorded as issued outside the system has no
+     * business entity, so it isn't known which SUMIT company its receipt
+     * comes from. While SUMIT is connected and the deal isn't locked to an
+     * entity yet, this returns the entities the receipt may come from —
+     * active, with SUMIT credentials, and of the deal's VAT kind (a licensed
+     * dealer for a deal with VAT, an exempt one without) — and the user
+     * picks one (or is told which one, when only one fits). Null when
+     * there's nothing to ask.
+     */
+    public static function entityChoicesFor(Deal $deal, SummitClient $summit): ?Collection
+    {
+        $invoice = $deal->issuedInvoice();
+
+        if (! $summit->isActive() || ! $invoice?->is_external || $invoice->business_entity_id || $deal->business_entity_id) {
+            return null;
+        }
+
+        return BusinessEntity::where('is_active', true)->orderBy('name')->get()
+            ->filter(fn (BusinessEntity $entity) => $entity->hasSumitCredentials() && $deal->entityFitsVat($entity))
+            ->values();
+    }
+
+    /** Why $entity is the one: "...מכיון שהעסקה כוללת מע"מ" — shown when it's the only fitting one. */
+    public static function entityReason(Deal $deal, BusinessEntity $entity): string
+    {
+        return "הקבלה תופק מהעוסק \"{$entity->name}\" ({$entity->classification}), מכיון שהעסקה "
+            .($deal->includesVat() ? 'כוללת מע"מ' : 'אינה כוללת מע"מ').'.';
+    }
+
+    /**
+     * $businessEntityId: required when entityChoicesFor() asks — the chosen
+     * entity is saved on the external invoice, so later receipts (and the
+     * deal's lock, once SUMIT issues) follow it.
+     */
+    public static function issueFor(Deal $deal, ?Payment $payment, ExternalOperationRunner $runner, SummitClient $summit, ?int $businessEntityId = null): self
     {
         $invoice = $deal->issuedInvoice();
 
@@ -99,6 +135,23 @@ class Receipt extends Model
             }
         }
 
+        $choices = self::entityChoicesFor($deal, $summit);
+
+        if ($choices !== null) {
+            if ($choices->isEmpty()) {
+                throw new RuntimeException('החשבונית הופקה מחוץ למערכת, ואין עוסק פעיל עם חיבור SUMIT שמתאים לעסקה ('
+                    .($deal->includesVat() ? 'עסקה הכוללת מע"מ — עוסק מורשה' : 'עסקה שאינה כוללת מע"מ — עוסק פטור').'). יש להגדיר עוסק כזה בהגדרות המערכת.');
+            }
+
+            $entity = $choices->firstWhere('id', $businessEntityId);
+
+            if (! $entity) {
+                throw new RuntimeException('החשבונית הופקה מחוץ למערכת — יש לבחור מאיזה עוסק להפיק את הקבלה.');
+            }
+
+            Document::whereKey($invoice->id)->update(['business_entity_id' => $entity->id]);
+        }
+
         $receipt = self::create([
             'payment_id' => $payment?->id,
             'document_id' => $invoice->id,
@@ -126,6 +179,11 @@ class Receipt extends Model
         // SUMIT disabled the receipt is a local-only record, as before.
         if ($operation->status === ExternalOperation::STATUS_FAILED && $summit->isActive()) {
             $receipt->delete();
+
+            // The entity chosen for the external invoice didn't issue anything — the choice stays open.
+            if ($choices !== null) {
+                Document::whereKey($invoice->id)->update(['business_entity_id' => null]);
+            }
 
             throw new RuntimeException('ההפקה מול SUMIT נכשלה, ולכן הקבלה לא נרשמה: '.$operation->error_message);
         }

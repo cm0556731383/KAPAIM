@@ -104,6 +104,13 @@ class extends Component
     /** Business-rule error from Deal::recordPayment()/Payment::markCleared()/Receipt::issueFor(). */
     public ?string $paymentError = null;
 
+    /** The receipt waiting for its entity (Receipt::entityChoicesFor()): its payment (null = before payment) and the choice. */
+    public ?int $receiptEntityPaymentId = null;
+
+    public bool $receiptEntityPending = false;
+
+    public string $receiptEntityId = '';
+
     /** Payment being corrected inline — only a Payment::isEditable() one. */
     public ?int $editingPaymentId = null;
     public string $editPaymentAmount = '';
@@ -1267,6 +1274,13 @@ class extends Component
             return;
         }
 
+        // An invoice from outside the system: the receipt asks which entity first.
+        if ($this->askReceiptEntity($payment->id, $summit)) {
+            $this->notifySuccess("{$done}.");
+
+            return;
+        }
+
         try {
             Receipt::issueFor($this->deal->refresh(), $payment, $runner, $summit);
         } catch (\RuntimeException $e) {
@@ -1525,12 +1539,66 @@ class extends Component
     {
         $this->paymentError = null;
 
+        if ($this->askReceiptEntity($paymentId, $summit)) {
+            return;
+        }
+
+        $this->issueReceiptFrom($paymentId, null, $activityLogger, $runner, $summit);
+    }
+
+    /** The entity window's button — issues the waiting receipt from the chosen (or only fitting) entity. */
+    public function confirmReceiptEntity(ActivityLogger $activityLogger, ExternalOperationRunner $runner, SummitClient $summit): void
+    {
+        $this->paymentError = null;
+
+        if (! $this->receiptEntityPending) {
+            return;
+        }
+
+        $paymentId = $this->receiptEntityPaymentId;
+        $entityId = (int) $this->receiptEntityId ?: null;
+        $this->reset(['receiptEntityPaymentId', 'receiptEntityPending', 'receiptEntityId']);
+        $this->dispatch('close-modals');
+
+        $this->issueReceiptFrom($paymentId, $entityId, $activityLogger, $runner, $summit);
+    }
+
+    /**
+     * Receipt::entityChoicesFor() asks: opens the entity window for this
+     * receipt (preselected when only one entity fits) and returns true. No
+     * fitting entity at all → false, and issueFor() reports why.
+     */
+    private function askReceiptEntity(?int $paymentId, SummitClient $summit): bool
+    {
+        $choices = Receipt::entityChoicesFor($this->deal->refresh(), $summit);
+
+        if (! $choices?->count()) {
+            return false;
+        }
+
+        $this->receiptEntityPaymentId = $paymentId;
+        $this->receiptEntityPending = true;
+        $this->receiptEntityId = $choices->count() === 1 ? (string) $choices->first()->id : '';
+        $this->dispatch('open-modal', name: 'receipt-entity');
+
+        return true;
+    }
+
+    #[Computed]
+    public function receiptEntityChoices()
+    {
+        return Receipt::entityChoicesFor($this->deal, app(SummitClient::class)) ?? collect();
+    }
+
+    private function issueReceiptFrom(?int $paymentId, ?int $entityId, ActivityLogger $activityLogger, ExternalOperationRunner $runner, SummitClient $summit): void
+    {
         $payment = $paymentId ? $this->deal->payments()->findOrFail($paymentId) : null;
 
         try {
-            $receipt = Receipt::issueFor($this->deal, $payment, $runner, $summit);
+            $receipt = Receipt::issueFor($this->deal->refresh(), $payment, $runner, $summit, $entityId);
         } catch (\RuntimeException $e) {
             $this->paymentError = $e->getMessage();
+            unset($this->payments);
 
             return;
         }
@@ -2488,6 +2556,24 @@ class extends Component
                 <button type="button" wire:click="issueReceipt(null)" wire:confirm="קבלה לפני תשלום מופקת על מלוא סכום החשבונית ומכסה את כל תשלומי העסקה — להמשיך?" class="btn btn-ghost btn-sm" @disabled(! $hasInvoice || $this->payments->contains(fn ($p) => $p->receipt))>הפקת קבלה לפני תשלום</button>
                 <span class="text-text-secondary" style="font-size:var(--fs-caption)">למקרים חריגים בלבד — קבלה על מלוא החשבונית לפני שהכסף התקבל.</span>
             @endif
+            <x-modal name="receipt-entity" title="מאיזה עוסק להפיק את הקבלה?">
+                <form wire:submit="confirmReceiptEntity" class="form-grid">
+                    @if ($this->receiptEntityChoices->count() === 1)
+                        <p class="full" style="margin:0">החשבונית הופקה מחוץ למערכת. {{ \App\Models\Receipt::entityReason($deal, $this->receiptEntityChoices->first()) }}</p>
+                    @else
+                        <div class="full">
+                            <label for="receiptEntityId">עוסק</label>
+                            <select id="receiptEntityId" wire:model="receiptEntityId" required>
+                                <option value="">בחירה...</option>
+                                @foreach ($this->receiptEntityChoices as $entity)
+                                    <option value="{{ $entity->id }}">{{ $entity->name }} — {{ $entity->classification }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+                    <div class="full"><button type="submit" class="btn btn-primary">הפקת הקבלה</button></div>
+                </form>
+            </x-modal>
         </div>
     </div>
     <x-email-preview />
