@@ -1737,14 +1737,6 @@ class extends Component
                             <div style="font-size: var(--fs-caption); margin-top: 4px;">אחרי הנחה: <strong class="ltr-num">₪{{ number_format(\App\Models\Deal::afterDiscount($agreedAmount, $discountPercent), 2) }}</strong></div>
                         @endif
                     </div>
-                    <div>
-                        <span class="checkbox-row" style="margin-top: 26px"><input type="checkbox" id="includesVat" wire:model.live="includesVat" @disabled($deal->vatLockReason(! $deal->includesVat()))><label for="includesVat" style="margin:0">כולל מע"מ</label></span>
-                        @error('includesVat') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
-                        @if ($includesVat && is_numeric($agreedAmount))
-                            @php $vatRate = $deal->includesVat() ? $deal->vat_percent : \App\Models\Deal::VAT_PERCENT; @endphp
-                            <div style="font-size: var(--fs-caption); margin-top: 4px;">סה"כ כולל מע"מ: <strong class="ltr-num">₪{{ number_format(\App\Models\Deal::finalAmount($agreedAmount, is_numeric($discountPercent) ? $discountPercent : 0, $vatRate), 2) }}</strong></div>
-                        @endif
-                    </div>
                     @if ($this->isFormerSubscriber)
                         <div class="full"><span class="badge badge-warning" style="font-size: var(--fs-small); padding: 4px 10px;">מנויה לשעבר — זכאית לאחוז הנחה</span></div>
                     @endif
@@ -1761,6 +1753,14 @@ class extends Component
                         <label for="studentsCount">מספר תלמידות</label>
                         <input type="text" id="studentsCount" wire:model.live.debounce.400ms="studentsCount" class="ltr-num" dir="ltr" inputmode="numeric">
                         @error('studentsCount') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                    </div>
+                    <div>
+                        <span class="checkbox-row"><input type="checkbox" id="includesVat" wire:model.live="includesVat" @disabled($deal->vatLockReason(! $deal->includesVat()))><label for="includesVat" style="margin:0">כולל מע"מ</label></span>
+                        @error('includesVat') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                        @if ($includesVat && is_numeric($agreedAmount))
+                            @php $vatRate = $deal->includesVat() ? $deal->vat_percent : \App\Models\Deal::VAT_PERCENT; @endphp
+                            <div style="font-size: var(--fs-caption); margin-top: 4px;">סה"כ כולל מע"מ: <strong class="ltr-num">₪{{ number_format(\App\Models\Deal::finalAmount($agreedAmount, is_numeric($discountPercent) ? $discountPercent : 0, $vatRate), 2) }}</strong></div>
+                        @endif
                     </div>
                     <div class="full">
                         <span class="checkbox-row"><input type="checkbox" id="pricedPerStudent" wire:model.live="pricedPerStudent" @disabled($amountLockReason && ! $pricedPerStudent)><label for="pricedPerStudent" style="margin:0">מחיר לפי מספר תלמידות</label></span>
