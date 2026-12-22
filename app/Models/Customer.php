@@ -147,10 +147,10 @@ class Customer extends Model
 
         SubscriptionDelivery::whereHas('subscription', fn ($q) => $q->where('customer_id', $this->id)
             ->when($exceptDealId, fn ($sq) => $sq->where(fn ($w) => $w->whereNull('deal_id')->orWhere('deal_id', '!=', $exceptDealId))))
-            ->whereNotNull('program_id')
-            ->with('program')
+            ->where(fn ($q) => $q->whereNotNull('program_id')->orWhereNotNull('bundle_id'))
+            ->with('program', 'bundle.programs', 'bundle.includedBundles.programs')
             ->get()
-            ->each(fn ($delivery) => $delivery->program && $note($delivery->program, $delivery->supplied_at));
+            ->each(fn ($delivery) => $delivery->coveredPrograms()->each(fn ($program) => $note($program, $delivery->supplied_at)));
 
         return $found;
     }

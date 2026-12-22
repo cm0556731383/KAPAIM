@@ -1122,10 +1122,13 @@ class SubscriptionsTest extends TestCase
         $bundle->includedBundles()->attach($included->id);
         $outside = Program::create(['name' => 'תוכנית מחוץ למארז', 'price' => 100, 'is_active' => true]);
 
+        // Only what sits directly in the subscription bundle: its programs, and the included bundle as one choice (2026-12-22).
         $choosable = $subscription->fresh()->choosablePrograms()->pluck('id');
-        $this->assertCount(13, $choosable);
-        $this->assertTrue($choosable->contains($inIncluded->id));
+        $this->assertCount(12, $choosable);
+        $this->assertFalse($choosable->contains($inIncluded->id));
         $this->assertFalse($choosable->contains($outside->id));
+        $this->assertSame([$included->id], $subscription->fresh()->choosableBundles()->pluck('id')->all());
+        $this->assertArrayHasKey('b:'.$included->id, $subscription->fresh()->choosableItems());
 
         $deliveries = $subscription->deliveries()->orderBy('sequence_number')->get();
         $page = Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $subscription->customer])->set('activeTab', 'subscription');
@@ -1158,6 +1161,22 @@ class SubscriptionsTest extends TestCase
         // Clearing the choice.
         $page->call('chooseDeliveryProgram', $subscription->id, $deliveries[0]->id, '');
         $this->assertNull($deliveries[0]->fresh()->program_id);
+
+        // A program inside the included bundle can't be picked alone.
+        $page->call('chooseDeliveryProgram', $subscription->id, $deliveries[1]->id, 'p:'.$inIncluded->id)->assertSee('אינה כלולה במארז המנוי');
+        $this->assertNull($deliveries[1]->fresh()->program_id);
+
+        // The included bundle is chosen and sent as one row.
+        $page->call('chooseDeliveryProgram', $subscription->id, $deliveries[1]->id, 'b:'.$included->id)->assertSee('נבחרה');
+        $this->assertSame($included->id, $deliveries[1]->fresh()->bundle_id);
+        $this->assertNull($deliveries[1]->fresh()->program_id);
+        $page->call('markDeliverySupplied', $subscription->id, $deliveries[1]->id, true)->assertSee('נשלחה')->assertSee('מארז: מארז כלול');
+        $this->assertTrue($deliveries[1]->fresh()->is_supplied);
+        $this->assertSame($included->id, $deliveries[1]->fresh()->bundle_id);
+        $this->assertSame(1, $subscription->fresh()->suppliedCount());
+
+        // Its programs count as already bought.
+        $this->assertTrue($subscription->customer->fresh()->purchasedPrograms()->has($inIncluded->id));
     }
 
     private function openSubscription(float $agreedAmount = 4200): Subscription

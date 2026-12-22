@@ -157,7 +157,8 @@ class Bundle extends Model
                     return;
                 }
 
-                $delivered = $subscription->deliveries->where('is_supplied', true)->pluck('program_id')->contains($program->id);
+                $delivered = $subscription->deliveries->where('is_supplied', true)
+                    ->contains(fn (SubscriptionDelivery $delivery) => $delivery->coveredPrograms()->contains('id', $program->id));
                 $bought = Deal::where('customer_id', $subscription->customer_id)->withItem($program)
                     ->whereHas('status', fn ($q) => $q->where('name', '!=', Deal::CANCELLED_STATUS_NAME))->exists();
 

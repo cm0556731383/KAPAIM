@@ -1058,7 +1058,7 @@ class extends Component
     public function subscriptions()
     {
         return $this->customer->subscriptions()
-            ->with(['status', 'deal', 'deliveries.program', 'deliveries.suppliedBy'])
+            ->with(['status', 'deal', 'deliveries.program', 'deliveries.bundle', 'deliveries.suppliedBy'])
             ->orderByDesc('id')
             ->get();
     }
@@ -1081,23 +1081,33 @@ class extends Component
      * chose, from her subscription bundle — saved on the row as "chosen".
      * Empty clears it. The same program in another row asks first.
      */
-    public function chooseDeliveryProgram(int $subscriptionId, int $deliveryId, $programId, ActivityLogger $activityLogger, bool $confirmed = false): void
+    public function chooseDeliveryProgram(int $subscriptionId, int $deliveryId, $choice, ActivityLogger $activityLogger, bool $confirmed = false): void
     {
         abort_unless(auth()->user()->can('subscriptions.manage'), 403);
 
         $this->subscriptionError = null;
         $subscription = Subscription::where('customer_id', $this->customer->id)->findOrFail($subscriptionId);
-        $programId = filled($programId) ? (int) $programId : null;
+        $choice = filled($choice) ? (string) $choice : null;
 
-        if (! $confirmed && $programId && ($other = $subscription->deliveries()->whereKeyNot($deliveryId)->where('program_id', $programId)->first())) {
-            $warning = 'התוכנית "'.Program::find($programId)?->name.'" כבר '.($other->is_supplied ? 'נשלחה' : 'נבחרה')." למנויה (שורה {$other->sequence_number}).\nלבחור בה שוב?";
-            $this->js('confirmDialog('.json_encode($warning, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).").then((ok) => ok ? \$wire.chooseDeliveryProgram({$subscriptionId}, {$deliveryId}, {$programId}, true) : \$wire.\$refresh())");
+        try {
+            [$programId, $bundleId] = Subscription::parseDeliveryChoice($choice);
+        } catch (\RuntimeException $e) {
+            $this->subscriptionError = $e->getMessage();
+
+            return;
+        }
+
+        $column = $bundleId ? 'bundle_id' : 'program_id';
+        if (! $confirmed && $choice && ($other = $subscription->deliveries()->whereKeyNot($deliveryId)->where($column, $bundleId ?? $programId)->first())) {
+            $label = $bundleId ? 'המארז "'.\App\Models\Bundle::find($bundleId)?->name.'"' : 'התוכנית "'.Program::find($programId)?->name.'"';
+            $warning = $label.' כבר '.($other->is_supplied ? 'נשלח' : 'נבחר').($bundleId ? '' : 'ה')." למנויה (שורה {$other->sequence_number}).\nלבחור ".($bundleId ? 'בו' : 'בה')." שוב?";
+            $this->js('confirmDialog('.json_encode($warning, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).").then((ok) => ok ? \$wire.chooseDeliveryProgram({$subscriptionId}, {$deliveryId}, ".json_encode($choice).", true) : \$wire.\$refresh())");
 
             return;
         }
 
         try {
-            $delivery = $subscription->chooseDeliveryProgram($deliveryId, $programId);
+            $delivery = $subscription->chooseDeliveryProgram($deliveryId, $choice);
         } catch (\RuntimeException $e) {
             $this->subscriptionError = $e->getMessage();
             unset($this->subscriptions);
@@ -1105,8 +1115,8 @@ class extends Component
             return;
         }
 
-        $activityLogger->log('subscription.delivery_chosen', $delivery->program
-            ? "נבחרה התוכנית \"{$delivery->program->name}\" לשורה {$delivery->sequence_number} במנוי #{$subscription->id}"
+        $activityLogger->log('subscription.delivery_chosen', $delivery->hasChoice()
+            ? "נבחרה ".($delivery->bundle ? 'המארז' : 'התוכנית')." \"".($delivery->bundle?->name ?? $delivery->program?->name)."\" לשורה {$delivery->sequence_number} במנוי #{$subscription->id}"
             : "בוטלה הבחירה בשורה {$delivery->sequence_number} במנוי #{$subscription->id}", [
                 'subscription_id' => $subscription->id, 'customer_id' => $this->customer->id, 'deal_id' => $subscription->deal_id,
             ]);
@@ -1128,31 +1138,32 @@ class extends Component
         $this->subscriptionError = null;
 
         $subscription = Subscription::where('customer_id', $this->customer->id)->findOrFail($subscriptionId);
-        $programId = $subscription->deliveries()->whereKey($deliveryId)->value('program_id');
+        $row = $subscription->deliveries()->whereKey($deliveryId)->firstOrFail();
+        $programId = $row->program_id;
 
-        if (! $programId) {
-            $this->subscriptionError = 'יש לבחור תוכנית עבור השורה לפני הסימון כנשלחה.';
+        if (! $row->hasChoice()) {
+            $this->subscriptionError = 'יש לבחור תוכנית או מארז עבור השורה לפני הסימון כנשלחה.';
 
             return;
         }
 
-        if (! $confirmed && ($warning = $subscription->deliverySupplyWarning($deliveryId, (int) $programId))) {
+        if (! $confirmed && ($warning = $subscription->deliverySupplyWarning($deliveryId, $programId))) {
             $this->js('confirmDialog('.json_encode($warning, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).").then((ok) => ok && \$wire.markDeliverySupplied({$subscriptionId}, {$deliveryId}, true))");
 
             return;
         }
 
         try {
-            $delivery = $subscription->markDeliverySupplied($subscription->version, $deliveryId, (int) $programId, auth()->user());
+            $delivery = $subscription->markDeliverySupplied($subscription->version, $deliveryId, $programId, auth()->user());
         } catch (\RuntimeException $e) {
             $this->subscriptionError = $e->getMessage();
 
             return;
         }
 
-        $activityLogger->log('subscription.delivery_supplied', "סומנה תוכנית מס' {$delivery->sequence_number} כסופקה במנוי #{$subscription->id}: {$delivery->program?->name}", [
+        $activityLogger->log('subscription.delivery_supplied', "סומנה תוכנית מס' {$delivery->sequence_number} כסופקה במנוי #{$subscription->id}: {$delivery->choiceName()}", [
             'subscription_id' => $subscription->id, 'customer_id' => $this->customer->id, 'deal_id' => $subscription->deal_id,
-            'metadata' => ['delivery_id' => $delivery->id, 'program_id' => $delivery->program_id],
+            'metadata' => ['delivery_id' => $delivery->id, 'program_id' => $delivery->program_id, 'bundle_id' => $delivery->bundle_id],
         ]);
 
         $this->notifySuccess("תוכנית מס' {$delivery->sequence_number} סומנה כסופקה.");
@@ -2179,28 +2190,28 @@ class extends Component
                 <table>
                     <thead><tr><th>#</th><th>תוכנית שנבחרה</th><th>תאריך שליחה</th><th>סומן ע"י</th><th></th></tr></thead>
                     <tbody>
-                        @php $choosablePrograms = $subscription->choosablePrograms(); @endphp
+                        @php $choosableItems = $subscription->choosableItems(); @endphp
                         @foreach ($subscription->deliveries as $delivery)
                             @php
                                 $deliveryCancelled = $subscription->isDeliveryCancelled($delivery);
                                 // Rows before a cancellation month are still owed and can be marked.
                                 $deliverySuppliable = ! $delivery->is_supplied && ($subscription->isActive() || ($subscription->cancelled_from_month && ! $deliveryCancelled && $subscription->status?->name === \App\Models\Subscription::CANCELLED_STATUS_NAME));
                             @endphp
-                            <tr wire:key="delivery-{{ $delivery->id }}-{{ $delivery->program_id }}-{{ (int) $delivery->is_supplied }}" @if ($deliveryCancelled) style="color:var(--color-text-secondary)" @endif>
+                            <tr wire:key="delivery-{{ $delivery->id }}-{{ $delivery->choiceKey() }}-{{ (int) $delivery->is_supplied }}" @if ($deliveryCancelled) style="color:var(--color-text-secondary)" @endif>
                                 <td>{{ $delivery->sequence_number }}</td>
                                 <td>
                                     @if ($deliverySuppliable && auth()->user()->can('subscriptions.manage'))
                                         <select wire:change="chooseDeliveryProgram({{ $subscription->id }}, {{ $delivery->id }}, $event.target.value)">
-                                            <option value="">בחרו תוכנית</option>
-                                            @if ($delivery->program && ! $choosablePrograms->contains('id', $delivery->program_id))
-                                                <option value="{{ $delivery->program_id }}" selected>{{ $delivery->program->name }}</option>
+                                            <option value="">בחרו תוכנית או מארז</option>
+                                            @if ($delivery->hasChoice() && ! array_key_exists($delivery->choiceKey(), $choosableItems))
+                                                <option value="{{ $delivery->choiceKey() }}" selected>{{ $delivery->choiceName() }}</option>
                                             @endif
-                                            @foreach ($choosablePrograms as $program)
-                                                <option value="{{ $program->id }}" @selected($program->id === $delivery->program_id)>{{ $program->name }}</option>
+                                            @foreach ($choosableItems as $key => $name)
+                                                <option value="{{ $key }}" @selected($key === $delivery->choiceKey())>{{ $name }}</option>
                                             @endforeach
                                         </select>
                                     @else
-                                        {{ $delivery->program?->name ?? '—' }}
+                                        {{ $delivery->choiceName() ?? '—' }}
                                     @endif
                                 </td>
                                 <td class="ltr-num">{{ $delivery->supplied_at?->format('d/m/Y') ?? '—' }}</td>
@@ -2211,7 +2222,7 @@ class extends Component
                                         <button type="button" class="btn btn-ghost btn-sm" wire:click="unmarkDeliverySupplied({{ $subscription->id }}, {{ $delivery->id }})" wire:confirm="לבטל את סימון השליחה של שורה זו? (הבחירה נשארת)">ביטול סימון</button>
                                     @elseif ($deliveryCancelled)
                                         <span class="badge badge-error">בוטלה</span>
-                                    @elseif ($delivery->program_id)
+                                    @elseif ($delivery->hasChoice())
                                         <span class="badge badge-info">נבחרה</span>
                                         @if ($deliverySuppliable)
                                             <button type="button" class="btn btn-ghost btn-sm" wire:click="markDeliverySupplied({{ $subscription->id }}, {{ $delivery->id }})">סימון כנשלחה</button>

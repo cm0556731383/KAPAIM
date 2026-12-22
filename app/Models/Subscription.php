@@ -184,11 +184,11 @@ class Subscription extends Model
         }
 
         $deliveries = $this->deliveries->where('sequence_number', '<', $this->cancelled_from_month);
-        $unsuppliedMonths = $deliveries->filter(fn ($delivery) => ! $delivery->is_supplied || ! $delivery->program_id)
+        $unsuppliedMonths = $deliveries->filter(fn ($delivery) => ! $delivery->is_supplied || ! $delivery->hasChoice())
             ->map(fn ($delivery) => self::normalizedMonthName($this->monthLabel($delivery->sequence_number)));
         $bundlePrograms = $this->deal?->subscriptionBundle()?->allPrograms() ?? collect();
 
-        return $deliveries->pluck('program_id')->filter()
+        return $deliveries->flatMap(fn (SubscriptionDelivery $delivery) => $delivery->coveredPrograms()->pluck('id'))
             ->merge($bundlePrograms->filter(fn (Program $program) => $unsuppliedMonths->contains(
                 fn ($month) => str_contains(self::normalizedMonthName($program->name), $month),
             ))->pluck('id'))
@@ -309,10 +309,11 @@ class Subscription extends Model
      * @throws RuntimeException on a version conflict or a rule violation.
      */
     /**
-     * The programs a subscriber chooses her 10 from: the active programs of
-     * her subscription bundle, its included bundles' too (2026-11-26 — a
-     * bundle may hold more than 10). Every active program when the deal has
-     * no subscription bundle (older data).
+     * The programs a subscriber chooses her 10 from: the active programs
+     * placed directly in her subscription bundle — not those inside its
+     * included bundles, which are chosen whole (choosableBundles(),
+     * 2026-12-22). Every active program when the deal has no subscription
+     * bundle (older data).
      *
      * @return \Illuminate\Support\Collection<int, Program>
      */
@@ -320,20 +321,68 @@ class Subscription extends Model
     {
         $bundle = $this->deal?->subscriptionBundle();
 
-        return ($bundle ? $bundle->allPrograms() : Program::all())
+        return ($bundle ? $bundle->programs : Program::all())
             ->where('is_active', true)
             ->sortBy('name')
             ->values();
     }
 
     /**
-     * Records which program the subscriber chose for a delivery row (step one;
-     * markDeliverySupplied() is step two) — a row with a program that isn't
-     * supplied is "chosen". Null clears the choice.
+     * The active bundles included in the subscription bundle — each one a
+     * single choice for a delivery row.
      *
-     * @throws RuntimeException when the row is supplied or can't be marked, or the program isn't in the subscription.
+     * @return \Illuminate\Support\Collection<int, Bundle>
      */
-    public function chooseDeliveryProgram(int $deliveryId, ?int $programId): SubscriptionDelivery
+    public function choosableBundles(): \Illuminate\Support\Collection
+    {
+        return ($this->deal?->subscriptionBundle()?->includedBundles ?? collect())
+            ->where('is_active', true)
+            ->sortBy('name')
+            ->values();
+    }
+
+    /**
+     * The delivery-row dropdown: key "p:<id>" / "b:<id>" => name.
+     *
+     * @return array<string, string>
+     */
+    public function choosableItems(): array
+    {
+        return $this->choosablePrograms()->mapWithKeys(fn (Program $p) => ['p:'.$p->id => $p->name])
+            ->merge($this->choosableBundles()->mapWithKeys(fn (Bundle $b) => ['b:'.$b->id => 'מארז: '.$b->name]))
+            ->all();
+    }
+
+    /**
+     * "p:5" / "b:3" (or a bare program id) => [program_id, bundle_id]; null/'' => [null, null].
+     *
+     * @return array{0: ?int, 1: ?int}
+     */
+    public static function parseDeliveryChoice(int|string|null $choice): array
+    {
+        if ($choice === null || $choice === '') {
+            return [null, null];
+        }
+
+        if (is_int($choice) || ctype_digit($choice)) {
+            return [(int) $choice, null];
+        }
+
+        if (preg_match('/^([pb]):(\d+)$/', $choice, $m)) {
+            return $m[1] === 'p' ? [(int) $m[2], null] : [null, (int) $m[2]];
+        }
+
+        throw new RuntimeException('בחירה לא תקינה.');
+    }
+
+    /**
+     * Records which program — or included bundle — the subscriber chose for
+     * a delivery row (step one; markDeliverySupplied() is step two) — a row
+     * with a choice that isn't supplied is "chosen". Null/'' clears it.
+     *
+     * @throws RuntimeException when the row is supplied or can't be marked, or the choice isn't in the subscription.
+     */
+    public function chooseDeliveryProgram(int $deliveryId, int|string|null $choice): SubscriptionDelivery
     {
         $delivery = $this->deliveries()->whereKey($deliveryId)->firstOrFail();
 
@@ -343,11 +392,17 @@ class Subscription extends Model
 
         $this->assertDeliveryMarkable($delivery);
 
+        [$programId, $bundleId] = self::parseDeliveryChoice($choice);
+
         if ($programId !== null && ! $this->choosablePrograms()->contains('id', $programId)) {
             throw new RuntimeException('התוכנית שנבחרה אינה כלולה במארז המנוי (או אינה פעילה).');
         }
 
-        $delivery->update(['program_id' => $programId]);
+        if ($bundleId !== null && ! $this->choosableBundles()->contains('id', $bundleId)) {
+            throw new RuntimeException('המארז שנבחר אינו כלול במארז המנוי (או אינו פעיל).');
+        }
+
+        $delivery->update(['program_id' => $programId, 'bundle_id' => $bundleId]);
 
         return $delivery->refresh();
     }
@@ -376,15 +431,19 @@ class Subscription extends Model
      * program already supplied in another month, or earlier months still
      * unmarked.
      */
-    public function deliverySupplyWarning(int $deliveryId, int $programId): ?string
+    public function deliverySupplyWarning(int $deliveryId, ?int $programId): ?string
     {
         $delivery = $this->deliveries()->whereKey($deliveryId)->firstOrFail();
         $others = $this->deliveries()->whereKeyNot($delivery->id)->get();
         $warnings = [];
 
-        $sameProgram = $others->where('is_supplied', true)->firstWhere('program_id', $programId);
-        if ($sameProgram) {
-            $warnings[] = 'התוכנית "'.Program::find($programId)?->name."\" כבר נשלחה למנויה (שורה {$sameProgram->sequence_number}).";
+        // $programId null = the row's chosen bundle.
+        $sameItem = $programId !== null
+            ? $others->where('is_supplied', true)->firstWhere('program_id', $programId)
+            : ($delivery->bundle_id ? $others->where('is_supplied', true)->firstWhere('bundle_id', $delivery->bundle_id) : null);
+        if ($sameItem) {
+            $name = $programId !== null ? 'התוכנית "'.Program::find($programId)?->name.'"' : 'המארז "'.$delivery->bundle?->name.'"';
+            $warnings[] = $name.' כבר '.($programId !== null ? 'נשלחה' : 'נשלח')." למנויה (שורה {$sameItem->sequence_number}).";
         }
 
         $earlierOpen = $others
@@ -397,7 +456,8 @@ class Subscription extends Model
         return $warnings ? implode("\n", $warnings)."\nלסמן בכל זאת?" : null;
     }
 
-    public function markDeliverySupplied(int $expectedVersion, int $deliveryId, int $programId, User $user): SubscriptionDelivery
+    /** $programId null = supply the row's chosen bundle (2026-12-22). */
+    public function markDeliverySupplied(int $expectedVersion, int $deliveryId, ?int $programId, User $user): SubscriptionDelivery
     {
         $delivery = $this->deliveries()->whereKey($deliveryId)->firstOrFail();
 
@@ -407,20 +467,30 @@ class Subscription extends Model
             throw new RuntimeException('שורת אספקה זו כבר סומנה כנשלחה.');
         }
 
-        $program = Program::find($programId);
+        if ($programId === null) {
+            if (! $delivery->bundle || ! $delivery->bundle->is_active) {
+                throw new RuntimeException('יש לבחור תוכנית או מארז פעילים עבור שורת האספקה.');
+            }
 
-        if (! $program || ! $program->is_active) {
-            throw new RuntimeException('יש לבחור תוכנית קטלוג פעילה עבור שורת האספקה.');
-        }
+            $choice = ['program_id' => null, 'bundle_id' => $delivery->bundle_id];
+        } else {
+            $program = Program::find($programId);
 
-        // Kept already chosen even if it since left the bundle; a new one must be in it.
-        if ($program->id !== $delivery->program_id && ! $this->choosablePrograms()->contains('id', $program->id)) {
-            throw new RuntimeException('התוכנית שנבחרה אינה כלולה במארז המנוי.');
+            if (! $program || ! $program->is_active) {
+                throw new RuntimeException('יש לבחור תוכנית קטלוג פעילה עבור שורת האספקה.');
+            }
+
+            // Kept already chosen even if it since left the bundle; a new one must be in it.
+            if ($program->id !== $delivery->program_id && ! $this->choosablePrograms()->contains('id', $program->id)) {
+                throw new RuntimeException('התוכנית שנבחרה אינה כלולה במארז המנוי.');
+            }
+
+            $choice = ['program_id' => $program->id, 'bundle_id' => null];
         }
 
         $wasActive = $this->isActive();
 
-        $supplied = DB::transaction(function () use ($expectedVersion, $delivery, $program, $user) {
+        $supplied = DB::transaction(function () use ($expectedVersion, $delivery, $choice, $user) {
             $affected = self::where('id', $this->id)
                 ->where('version', $expectedVersion)
                 ->update(['version' => DB::raw('version + 1')]);
@@ -429,8 +499,7 @@ class Subscription extends Model
                 throw new RuntimeException('המנוי עודכן על ידי משתמשת אחרת בינתיים — נא לרענן ולנסות שוב.');
             }
 
-            $delivery->update([
-                'program_id' => $program->id,
+            $delivery->update($choice + [
                 'is_supplied' => true,
                 'supplied_at' => now(),
                 'supplied_by' => $user->id,
@@ -607,7 +676,8 @@ class Subscription extends Model
     {
         $this->leaveSubscribersList();
 
-        $deliveredProgramIds = $this->deliveries()->where('is_supplied', true)->pluck('program_id')->all();
+        $deliveredProgramIds = $this->deliveries()->where('is_supplied', true)->with('program', 'bundle')->get()
+            ->flatMap(fn (SubscriptionDelivery $delivery) => $delivery->coveredPrograms()->pluck('id'))->all();
 
         $boughtProgramIds = DealItem::whereNotNull('program_id')
             ->whereHas('deal', fn ($q) => $q->where('customer_id', $this->customer_id)
