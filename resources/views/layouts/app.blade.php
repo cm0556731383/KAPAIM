@@ -247,6 +247,7 @@
                     </nav>
                 @endif
                 <div class="topbar-user-account">
+                    @include('partials.top-tools')
                     <span>{{ auth()->user()->name }} · {{ auth()->user()->role?->name }}</span>
                     <form method="POST" action="{{ route('logout') }}">
                         @csrf

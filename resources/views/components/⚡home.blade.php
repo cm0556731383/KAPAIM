@@ -4,11 +4,13 @@ use App\Concerns\Notifies;
 use App\Models\Payment;
 use App\Models\Receipt;
 use App\Services\ActivityLogger;
+use App\Services\DashboardMetrics;
 use App\Services\DashboardSummary;
 use App\Services\Integrations\ExternalOperationRunner;
 use App\Services\Integrations\SummitClient;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
@@ -140,10 +142,105 @@ class extends Component
         unset($this->confirmedLeadQuotes);
     }
 
-    #[Computed]
-    public function newLeadsCount(): int
+    // ===== dashboard (2026-12-22) =====
+
+    /** DashboardMetrics::PERIODS key; custom uses $from/$to (Y-m-d). */
+    #[Url(except: 'month')]
+    public string $period = 'month';
+
+    #[Url(except: '')]
+    public string $from = '';
+
+    #[Url(except: '')]
+    public string $to = '';
+
+    /** Programs picked for the programs panel — empty = the busiest in the period. */
+    public array $pickedPrograms = [];
+
+    /** The figure whose records are open in the drill-down window, e.g. "balance:overdue". */
+    public ?string $drillKey = null;
+
+    public function setPeriod(string $period): void
     {
-        return app(DashboardSummary::class)->newLeadsCount(auth()->user());
+        $this->period = array_key_exists($period, DashboardMetrics::PERIODS) ? $period : 'month';
+        if ($this->period === 'custom' && $this->from === '') {
+            $this->from = now()->startOfMonth()->toDateString();
+            $this->to = now()->toDateString();
+        }
+        $this->resetDashboard();
+    }
+
+    public function updatedFrom(): void
+    {
+        $this->resetDashboard();
+    }
+
+    public function updatedTo(): void
+    {
+        $this->resetDashboard();
+    }
+
+    public function updatedPickedPrograms(): void
+    {
+        $this->pickedPrograms = array_values(array_slice(array_filter($this->pickedPrograms), 0, 8));
+        unset($this->programStats);
+    }
+
+    public function openDrill(string $key): void
+    {
+        $this->drillKey = $key;
+    }
+
+    public function closeDrill(): void
+    {
+        $this->drillKey = null;
+    }
+
+    private function resetDashboard(): void
+    {
+        unset($this->range, $this->sales, $this->received, $this->leadStats, $this->subscriptionStats, $this->programStats);
+    }
+
+    private function metrics(): DashboardMetrics
+    {
+        return app(DashboardMetrics::class);
+    }
+
+    /** @return array{0: \Carbon\CarbonImmutable, 1: \Carbon\CarbonImmutable, 2: string} */
+    #[Computed]
+    public function range(): array
+    {
+        return DashboardMetrics::periodRange($this->period, $this->from, $this->to);
+    }
+
+    #[Computed]
+    public function sales(): array
+    {
+        return $this->metrics()->sales(auth()->user(), $this->range[0], $this->range[1]);
+    }
+
+    #[Computed]
+    public function received(): array
+    {
+        return $this->metrics()->received(auth()->user(), $this->range[0], $this->range[1]);
+    }
+
+    #[Computed]
+    public function balance(): array
+    {
+        return $this->metrics()->balance(auth()->user());
+    }
+
+    #[Computed]
+    public function leadStats(): array
+    {
+        return $this->metrics()->leads(auth()->user(), $this->range[0], $this->range[1]);
+    }
+
+    #[Computed]
+    public function followUpsDueCount(): int
+    {
+        return app(DashboardSummary::class)->followUpsDueTodayCount(auth()->user());
     }
 
     #[Computed]
@@ -153,33 +250,54 @@ class extends Component
     }
 
     #[Computed]
-    public function followUpsDueTodayCount(): int
+    public function overdueTasksCount(): int
     {
-        return app(DashboardSummary::class)->followUpsDueTodayCount(auth()->user());
+        return $this->metrics()->overdueTasksQuery(auth()->user())->count();
     }
 
     #[Computed]
-    public function openCollectionsTotal(): array
+    public function dealsByStatus()
     {
-        return app(DashboardSummary::class)->openCollectionsTotal(auth()->user());
+        return $this->metrics()->dealsByStatus(auth()->user());
     }
 
     #[Computed]
-    public function checksToDeposit(): array
+    public function subscriptionStats(): ?array
     {
-        return app(DashboardSummary::class)->checksToDeposit(auth()->user());
+        return $this->metrics()->subscriptions(auth()->user(), $this->range[0], $this->range[1]);
     }
 
+    #[Computed]
+    public function programStats()
+    {
+        return $this->metrics()->programStats(auth()->user(), $this->range[0], $this->range[1], $this->pickedPrograms);
+    }
+
+    #[Computed]
+    public function programOptions()
+    {
+        return \App\Models\Program::orderBy('name')->get(['id', 'name', 'is_active']);
+    }
+
+    /** Open items, the overdue ones first. */
     #[Computed]
     public function attentionItems()
     {
-        return app(DashboardSummary::class)->attentionItems(auth()->user());
+        $order = ['badge-error' => 0, 'badge-warning' => 1, 'badge-primary' => 2, 'badge-info' => 3];
+
+        return app(DashboardSummary::class)->attentionItems(auth()->user())
+            // Alerts live in the bell now.
+            ->reject(fn ($item) => in_array($item['badge'], ['כשל', 'לבדיקה'], true))
+            ->sortBy(fn ($item) => $order[$item['badgeClass']] ?? 9)
+            ->values();
     }
 
     #[Computed]
-    public function latestProgramSummary(): ?array
+    public function drill(): ?array
     {
-        return app(DashboardSummary::class)->latestProgramSummary(auth()->user());
+        return $this->drillKey
+            ? $this->metrics()->drill(auth()->user(), $this->drillKey, $this->range[0], $this->range[1], $this->range[2])
+            : null;
     }
 };
 ?>
@@ -188,6 +306,7 @@ class extends Component
     @php
         $dueChecks = $this->dueChecks->reject(fn ($p) => $this->isSnoozed($p->id));
         $openCount = $this->attentionItems->count() + $dueChecks->count();
+        $fmt = fn ($n) => '₪'.number_format((float) $n, 0);
     @endphp
 
     {{-- The day's greeting, on the logo's own mark (the "כ" ring and its arcs). --}}
@@ -199,6 +318,7 @@ class extends Component
             <circle class="dot" cx="120" cy="120" r="13" />
         </svg>
         <div class="home-hero-user">
+            @include('partials.top-tools')
             <span>{{ auth()->user()->role?->name }}</span>
             <form method="POST" action="{{ route('logout') }}">
                 @csrf
@@ -282,56 +402,114 @@ class extends Component
         </div>
     @endif
 
-    <div class="kpis">
+    {{-- Period: drives sales, money in, leads, cancellations and programs. --}}
+    <section class="dash-period" aria-label="תקופה">
+        <div class="dash-period-chips" role="group" aria-label="בחירת תקופה">
+            @foreach (\App\Services\DashboardMetrics::PERIODS as $key => $label)
+                <button type="button" wire:click="setPeriod('{{ $key }}')" class="{{ $period === $key ? 'is-on' : '' }}" aria-pressed="{{ $period === $key ? 'true' : 'false' }}">{{ $label }}</button>
+            @endforeach
+        </div>
+        @if ($period === 'custom')
+            <div class="dash-period-dates">
+                <label>מ־<input type="date" wire:model.live="from"></label>
+                <label>עד <input type="date" wire:model.live="to"></label>
+            </div>
+        @endif
+        <span class="dash-period-label ltr-num" wire:loading.class="is-loading">{{ $this->range[2] }}</span>
+    </section>
+
+    @if ($this->canSeeFinancials)
+        @php
+            $b = $this->balance;
+            $parts = [
+                ['key' => 'overdue', 'label' => 'באיחור — לתזכר', 'amount' => $b['overdue'], 'count' => $b['overdueCount']],
+                ['key' => 'upcoming', 'label' => 'טרם הגיע המועד', 'amount' => $b['upcoming'], 'count' => $b['upcomingCount']],
+                ['key' => 'covered', 'label' => "מכוסה: צ'קים והוראות קבע", 'amount' => $b['covered'], 'count' => $b['coveredCount']],
+            ];
+        @endphp
+        {{-- The money band: what was sold, what came in, what's still out there — and how that balance splits. --}}
+        <section class="money-band" aria-label="כספים">
+            <div class="money-figures">
+                <button type="button" class="money-fig" wire:click="openDrill('sales')">
+                    <span class="money-fig-label">מכירות בתקופה</span>
+                    <span class="money-fig-num ltr-num">{{ $fmt($this->sales['amount']) }}</span>
+                    <span class="money-fig-sub">{{ $this->sales['count'] }} עסקאות</span>
+                </button>
+                <button type="button" class="money-fig" wire:click="openDrill('received')">
+                    <span class="money-fig-label">התקבל בפועל</span>
+                    <span class="money-fig-num ltr-num">{{ $fmt($this->received['amount']) }}</span>
+                    <span class="money-fig-sub">{{ $this->received['count'] }} תשלומים</span>
+                </button>
+                <button type="button" class="money-fig is-balance" wire:click="openDrill('balance:all')">
+                    <span class="money-fig-label">יתרת גבייה כוללת</span>
+                    <span class="money-fig-num ltr-num">{{ $fmt($b['total']) }}</span>
+                    <span class="money-fig-sub">נכון להיום</span>
+                </button>
+            </div>
+
+            <div class="money-split">
+                <div class="money-bar" role="img" aria-label="חלוקת יתרת הגבייה">
+                    @foreach ($parts as $part)
+                        @if ($part['amount'] > 0)
+                            <span class="seg seg-{{ $part['key'] }}" style="flex-grow: {{ round($part['amount'] / max($b['total'], 1) * 1000) }}"></span>
+                        @endif
+                    @endforeach
+                    @if ($b['total'] <= 0)
+                        <span class="seg seg-empty"></span>
+                    @endif
+                </div>
+                <div class="money-legend">
+                    @foreach ($parts as $part)
+                        <button type="button" class="legend-item legend-{{ $part['key'] }}" wire:click="openDrill('balance:{{ $part['key'] }}')">
+                            <span class="legend-dot" aria-hidden="true"></span>
+                            <span class="legend-label">{{ $part['label'] }}</span>
+                            <span class="legend-num ltr-num">{{ $fmt($part['amount']) }}</span>
+                            <span class="legend-count">{{ $part['count'] }} עסקאות</span>
+                        </button>
+                    @endforeach
+                </div>
+            </div>
+        </section>
+    @endif
+
+    {{-- Counts to act on. Each opens its records. --}}
+    <div class="dash-tiles">
         @if ($this->canSeeLeadItems)
-            <a class="card kpi tone-pink" href="{{ route('leads') }}" style="text-decoration:none; color:inherit">
-                <div class="kpi-head">
-                    <span class="label">לידים</span>
-                    <span class="icon-chip tone-secondary"><svg><use href="#icon-leads"></use></svg></span>
-                </div>
-                <div class="num">{{ $this->newLeadsCount }}</div>
-            </a>
-            <div class="card kpi tone-amber">
-                <div class="kpi-head">
-                    <span class="label">ממתינות לשיחה חוזרת</span>
-                    <span class="icon-chip tone-accent"><svg><use href="#icon-phone"></use></svg></span>
-                </div>
-                <div class="num">{{ $this->awaitingCallbackCount }}</div>
-            </div>
-            <div class="card kpi tone-teal">
-                <div class="kpi-head">
-                    <span class="label">Follow Up להיום</span>
-                    <span class="icon-chip tone-primary"><svg><use href="#icon-activity"></use></svg></span>
-                </div>
-                <div class="num">{{ $this->followUpsDueTodayCount }}</div>
-            </div>
+            <button type="button" class="tile" wire:click="openDrill('leads_new')">
+                <span class="tile-num">{{ $this->leadStats['new'] }}</span>
+                <span class="tile-label">לידים חדשים בתקופה</span>
+            </button>
+            <button type="button" class="tile" wire:click="openDrill('leads_open')">
+                <span class="tile-num">{{ $this->leadStats['open'] }}</span>
+                <span class="tile-label">לידים פתוחים</span>
+                @if ($this->awaitingCallbackCount)
+                    <span class="tile-note">{{ $this->awaitingCallbackCount }} ממתינות לשיחה חוזרת</span>
+                @endif
+            </button>
+            <button type="button" class="tile" wire:click="openDrill('leads_converted')">
+                <span class="tile-num">{{ $this->leadStats['converted'] }}</span>
+                <span class="tile-label">הפכו ללקוחות בתקופה</span>
+            </button>
+            <button type="button" class="tile {{ $this->followUpsDueCount ? 'is-warn' : '' }}" wire:click="openDrill('followups')">
+                <span class="tile-num">{{ $this->followUpsDueCount }}</span>
+                <span class="tile-label">Follow Up להיום</span>
+            </button>
         @endif
-        @if ($this->canSeeFinancials)
-            <div class="card kpi tone-pink">
-                <div class="kpi-head">
-                    <span class="label">סך פתוח לגבייה</span>
-                    <span class="icon-chip tone-error"><svg><use href="#icon-payments"></use></svg></span>
-                </div>
-                <div class="num ltr-num" style="direction:ltr">₪{{ number_format($this->openCollectionsTotal['amount'], 0) }}</div>
-                <div class="delta" style="color:var(--color-error)">{{ $this->openCollectionsTotal['customerCount'] }} לקוחות</div>
-            </div>
-            <div class="card kpi tone-blue">
-                <div class="kpi-head">
-                    <span class="label">צ'קים להפקדה</span>
-                    <span class="icon-chip tone-primary"><svg><use href="#icon-check"></use></svg></span>
-                </div>
-                <div class="num">{{ $this->checksToDeposit['count'] }}</div>
-                <div class="delta ltr-num" style="color:var(--color-text-secondary); direction:ltr">₪{{ number_format($this->checksToDeposit['amount'], 0) }}</div>
-            </div>
-        @endif
-        @if (! $this->canSeeLeadItems && ! $this->canSeeFinancials)
-            <div class="card kpi"><div class="empty-state">אין עדיין נתונים להצגה עבור המשתמשת הזו.</div></div>
-        @endif
+        <button type="button" class="tile {{ $this->overdueTasksCount ? 'is-alert' : '' }}" wire:click="openDrill('tasks_overdue')">
+            <span class="tile-num">{{ $this->overdueTasksCount }}</span>
+            <span class="tile-label">משימות שעבר מועדן</span>
+        </button>
+        @foreach ($this->dealsByStatus as $status)
+            <button type="button" class="tile" wire:click="openDrill('deal_status:{{ $status['id'] }}')">
+                <span class="tile-num">{{ $status['count'] }}</span>
+                <span class="tile-label">עסקאות "{{ $status['name'] }}"</span>
+            </button>
+        @endforeach
     </div>
 
-    <div class="cols">
-        <div class="card">
-            <h3>משימות ופריטי טיפול</h3>
+    <div class="dash-cols">
+        <div class="card dash-tasks">
+            <h3>ממתין לטיפול <span class="count-pill ltr-num">{{ $this->attentionItems->count() }}</span></h3>
             @forelse ($this->attentionItems as $item)
                 <a class="list-item attention-item {{ $item['badgeClass'] }}-mark" href="{{ $item['url'] }}" style="text-decoration:none; color:inherit">
                     <div>
@@ -341,36 +519,107 @@ class extends Component
                     <span class="badge {{ $item['badgeClass'] }}">{{ $item['badge'] }}</span>
                 </a>
             @empty
-                <div class="empty-state">אין כרגע פריטים הדורשים טיפול.</div>
+                <div class="empty-state">אין כרגע משימות פתוחות.</div>
             @endforelse
         </div>
 
-        @if ($this->latestProgramSummary)
-            @php $summary = $this->latestProgramSummary; @endphp
-            <div class="card">
-                <h3>מי רכשה ומי התעניינה ב"{{ $summary['program']->name }}"</h3>
-                @forelse ($summary['purchased'] as $customer)
-                    <a class="list-item" href="{{ route('customer-detail', $customer) }}" style="text-decoration:none; color:inherit">
-                        <div style="display:flex; align-items:center; gap:10px">
-                            <span class="icon-chip tone-primary" style="width:30px; height:30px; border-radius:8px"><svg style="width:15px;height:15px"><use href="#icon-deals"></use></svg></span>
-                            {{ $customer->school?->name ?? '—' }} — רכשה
-                        </div>
-                    </a>
-                @empty
-                @endforelse
-                @forelse ($summary['interested'] as $lead)
-                    <a class="list-item" href="{{ route('lead-detail', $lead) }}" style="text-decoration:none; color:inherit">
-                        <div style="display:flex; align-items:center; gap:10px">
-                            <span class="icon-chip tone-secondary" style="width:30px; height:30px; border-radius:8px"><svg style="width:15px;height:15px"><use href="#icon-star"></use></svg></span>
-                            {{ $lead->school?->name ?? $lead->email }} — התעניינה
-                        </div>
-                    </a>
-                @empty
-                @endforelse
-                @if ($summary['purchased']->isEmpty() && $summary['interested']->isEmpty())
-                    <div class="empty-state">אין עדיין נתונים עבור התוכנית האחרונה שנוספה לקטלוג.</div>
-                @endif
+        @if ($this->subscriptionStats)
+            @php $sub = $this->subscriptionStats; $supplyPct = $sub['active'] ? round($sub['onTrack'] / $sub['active'] * 100) : 100; @endphp
+            <div class="card dash-subs">
+                <h3>מנויות</h3>
+                <div class="subs-grid">
+                    <button type="button" class="subs-fig" wire:click="openDrill('subs_active')">
+                        <span class="subs-num">{{ $sub['active'] }}</span>
+                        <span>פעילות</span>
+                    </button>
+                    <button type="button" class="subs-fig {{ $sub['cancelled'] ? 'is-alert' : '' }}" wire:click="openDrill('subs_cancelled')">
+                        <span class="subs-num">{{ $sub['cancelled'] }}</span>
+                        <span>ביטולים בתקופה</span>
+                    </button>
+                </div>
+                <button type="button" class="supply" wire:click="openDrill('{{ $sub['behind'] ? 'subs_behind' : 'subs_active' }}')">
+                    <span class="supply-ring" style="--pct: {{ $supplyPct }}" aria-hidden="true"><span class="ltr-num">{{ $supplyPct }}%</span></span>
+                    <span class="supply-text">
+                        <strong>אספקת התוכנית החודשית · {{ $sub['month'] }}</strong>
+                        <span>{{ $sub['onTrack'] }} מנויות קיבלו את התוכנית בזמן{{ $sub['behind'] ? ', '.$sub['behind'].' בפיגור' : '' }}</span>
+                        <span>{{ $sub['suppliedThisMonth'] }} תוכניות סומנו כנשלחו החודש</span>
+                    </span>
+                </button>
             </div>
         @endif
     </div>
+
+    @if ($this->programStats->isNotEmpty() || $this->programOptions->isNotEmpty())
+        @php $maxProgram = max(1, $this->programStats->max(fn ($r) => max($r['deals'], $r['interested'])) ?? 1); @endphp
+        <div class="card dash-programs">
+            <div class="dash-programs-head">
+                <h3>מכירות והתעניינות לפי תוכניות</h3>
+                <div x-data="{ open: false }" class="program-picker" @click.outside="open = false">
+                    <button type="button" class="btn btn-ghost btn-sm" @click="open = ! open">{{ $pickedPrograms ? 'תוכניות שנבחרו ('.count($pickedPrograms).')' : 'בחירת תוכניות' }}</button>
+                    <div class="program-picker-panel" x-show="open" x-cloak style="display:none">
+                        @foreach ($this->programOptions as $option)
+                            <label><input type="checkbox" value="{{ $option->id }}" wire:model.live="pickedPrograms"> {{ $option->name }}</label>
+                        @endforeach
+                        @if ($pickedPrograms)
+                            <button type="button" class="btn btn-ghost btn-sm" wire:click="$set('pickedPrograms', [])">ניקוי — להציג את הפעילות ביותר</button>
+                        @endif
+                    </div>
+                </div>
+            </div>
+            <div class="program-rows">
+                @foreach ($this->programStats as $row)
+                    <button type="button" class="program-row" wire:click="openDrill('program:{{ $row['program']->id }}')" wire:key="prog-{{ $row['program']->id }}">
+                        <span class="program-name">{{ $row['program']->name }}</span>
+                        <span class="program-bars">
+                            @if ($row['deals'])<span class="pbar pbar-sold" style="width: {{ $row['deals'] / $maxProgram * 100 }}%"></span>@endif
+                            @if ($row['interested'])<span class="pbar pbar-int" style="width: {{ $row['interested'] / $maxProgram * 100 }}%"></span>@endif
+                        </span>
+                        <span class="program-nums">
+                            <span><b>{{ $row['deals'] }}</b> נמכרו</span>
+                            <span><b>{{ $row['interested'] }}</b> התעניינו</span>
+                            @if ($this->canSeeFinancials && $row['amount'] > 0)
+                                <span class="ltr-num">{{ $fmt($row['amount']) }}</span>
+                            @endif
+                        </span>
+                    </button>
+                @endforeach
+            </div>
+        </div>
+    @endif
+
+    {{-- Drill-down: the records behind the figure just clicked. --}}
+    @if ($drillKey && ($drill = $this->drill))
+        <div class="modal-overlay" wire:click.self="closeDrill" x-data @keydown.escape.window="$wire.closeDrill()">
+            <div class="modal-panel drill-panel" role="dialog" aria-modal="true" aria-label="{{ $drill['title'] }}">
+                <div class="modal-header">
+                    <h2>{{ $drill['title'] }}</h2>
+                    <button type="button" class="modal-close" wire:click="closeDrill" aria-label="סגירה">&times;</button>
+                </div>
+                <div class="drill-meta">
+                    <span>{{ $drill['rows']->count() }} רשומות</span>
+                    @if ($drill['total'] !== null)
+                        <span class="ltr-num drill-total">{{ $fmt($drill['total']) }}</span>
+                    @endif
+                    @if ($drill['pageUrl'])
+                        <a href="{{ $drill['pageUrl'] }}" class="btn btn-ghost btn-sm">{{ $drill['pageLabel'] }}</a>
+                    @endif
+                </div>
+                <div class="drill-rows">
+                    @forelse ($drill['rows'] as $row)
+                        <a href="{{ $row['url'] }}" class="drill-row">
+                            <span class="drill-main">
+                                <span class="drill-label">{{ $row['label'] }}</span>
+                                @if ($row['sub'])<span class="drill-sub">{{ $row['sub'] }}</span>@endif
+                            </span>
+                            @if ($row['date'])<span class="drill-date ltr-num">{{ \Illuminate\Support\Carbon::parse($row['date'])->format('d/m/Y') }}</span>@endif
+                            @if ($row['badge'])<span class="badge {{ $row['badgeClass'] }}">{{ $row['badge'] }}</span>@endif
+                            @if ($row['amount'] !== null)<span class="drill-amount ltr-num">{{ $fmt($row['amount']) }}</span>@endif
+                        </a>
+                    @empty
+                        <div class="empty-state">אין רשומות לתקופה הזו.</div>
+                    @endforelse
+                </div>
+            </div>
+        </div>
+    @endif
 </div>

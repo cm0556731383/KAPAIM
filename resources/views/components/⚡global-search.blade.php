@@ -5,6 +5,7 @@ use App\Models\Customer;
 use App\Models\Lead;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
@@ -28,6 +29,8 @@ new
 #[Layout('layouts.app', ['title' => 'חיפוש גלובלי — כפיים'])]
 class extends Component
 {
+    /** ?q= — the top bar's search box lands here with it (2026-12-22). */
+    #[Url(as: 'q', except: '')]
     public string $query = '';
 
     private const MIN_LENGTH = 2;
