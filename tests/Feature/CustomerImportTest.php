@@ -141,7 +141,6 @@ class CustomerImportTest extends TestCase
     {
         Livewire::actingAs($this->owner)->test('settings')->set('activeTab', 'import')
             ->set('importFile', $this->filledFile([$this->validRow(), $this->validRow(['school_name' => 'נועם', 'business_number' => '', 'contact1_email' => 'n@noam.test', 'contact2_name' => '', 'contact2_email' => ''])]))
-            ->call('checkImport')
             ->assertHasNoErrors()
             ->assertSet('importCheck.valid', 2)
             ->assertSet('importCheck.errors', [])
@@ -184,7 +183,6 @@ class CustomerImportTest extends TestCase
                 'contact2_primary' => 'כן', 'contact2_accounting' => 'כן', 'contact2_phone' => '0527654321',
                 'contact3_name' => 'דינה', 'contact3_email' => 'third@orot.test', 'contact3_primary' => 'כן', 'contact3_phone' => '0531112222',
             ])]))
-            ->call('checkImport')
             ->assertSet('importCheck.errors', [])
             ->call('runImport');
 
@@ -204,7 +202,6 @@ class CustomerImportTest extends TestCase
     {
         Livewire::actingAs($this->owner)->test('settings')->set('activeTab', 'import')
             ->set('importFile', $this->filledFile([$this->validRow(['contact1_phone' => '', 'contact2_name' => '', 'contact2_email' => ''])]))
-            ->call('checkImport')
             ->assertSet('importCheck.errors', [])
             ->assertSet('importCheck.valid', 1)
             ->call('runImport');
@@ -225,7 +222,6 @@ class CustomerImportTest extends TestCase
                 'contact2_name' => '', 'contact2_email' => '',
                 'contact3_phone' => '0529876543',
             ])]))
-            ->call('checkImport')
             ->assertSet('importCheck.errors', [])
             ->assertSet('importCheck.valid', 1)
             ->call('runImport');
@@ -246,7 +242,6 @@ class CustomerImportTest extends TestCase
                 $this->validRow(['school_name' => 'נועם', 'business_number' => '', 'contact2_primary' => 'כן', 'contact2_email' => '']),
                 $this->validRow(['school_name' => 'שלישי', 'business_number' => '', 'contact1_name' => '', 'contact1_phone' => '', 'contact1_email' => '', 'contact1_role' => '']),
             ]))
-            ->call('checkImport')
             ->assertSet('importCheck.valid', 0);
 
         $errors = collect($component->get('importCheck.errors'))->groupBy('row')->map(fn ($e) => $e->pluck('message', 'column')->all());
@@ -271,7 +266,6 @@ class CustomerImportTest extends TestCase
                 $this->validRow(),
                 $this->validRow(['school_name' => 'נועם', 'business_number' => '', 'contact1_email' => 'n@noam.test', 'contact2_email' => '', 'contact2_name' => 'שרה', 'contact3_name' => 'רחל', 'contact3_email' => 'rachel@orot.test']),
             ]))
-            ->call('checkImport')
             ->assertSet('importCheck.valid', 2)
             ->assertSet('importCheck.errors', [])
             ->assertSee('אנשי קשר שהכתובת שלהם כבר שייכת ללקוחה אחרת');
@@ -299,7 +293,6 @@ class CustomerImportTest extends TestCase
                 $this->validRow(['school_name' => '', 'contact1_name' => '', 'business_number' => 'abc', 'status' => 'מומצא', 'converted_at' => '31/02/2025', 'gefen_budget' => 'אולי', 'classes_per_grade' => '-1', 'ownership_name' => 'רשת אחרת']),
                 $this->validRow(['school_name' => 'נוסף', 'business_number' => '2', 'contact2_name' => '', 'contact2_email' => '', 'contact2_role' => 'מזכירה']),
             ]))
-            ->call('checkImport')
             ->assertSet('importCheck.valid', 0)
             ->assertSet('importCheck.invalidRows', 4)
             ->assertDontSee('wire:click="runImport"', false);
@@ -333,7 +326,6 @@ class CustomerImportTest extends TestCase
             ->set('importFile', $this->filledFile([
                 $this->validRow(['contact1_email' => "rachel@orot.test\u{200F}", 'contact1_name' => "\u{200E}רחל\u{00A0}כהן ", 'contact2_email' => "\u{FEFF}books@orot.test "]),
             ]))
-            ->call('checkImport')
             ->assertSet('importCheck.errors', [])
             ->assertSet('importCheck.valid', 1)
             ->assertSet('importCheck.unlisted', [])
@@ -351,7 +343,6 @@ class CustomerImportTest extends TestCase
                 $this->validRow(['school_name' => 'חדש', 'business_number' => '', 'contact1_email' => 'stranger@new.test', 'contact2_name' => '', 'contact2_email' => '']),
                 $this->validRow(['school_name' => 'שגוי', 'business_number' => '', 'contact1_email' => 'n@@noam', 'contact1_phone' => '12', 'contact2_name' => '', 'contact2_email' => '']),
             ]))
-            ->call('checkImport')
             ->assertSet('importCheck.valid', 2)
             ->assertSee('לקוחות שאנשי הקשר שלהן נמצאו ברשימת Smove')
             ->assertSee('לקוחות עם אנשי קשר שלא נמצאו ב־Smove')
@@ -394,7 +385,6 @@ class CustomerImportTest extends TestCase
                 $this->validRow(['school_name' => 'אחר']),
                 $this->validRow(['school_name' => 'שלישי', 'business_number' => '', 'contact1_phone' => 501234567]),
             ]))
-            ->call('checkImport')
             ->assertSet('importCheck.valid', 2)
             ->assertSee('מופיע כבר בשורה 2')
             ->assertSee('ח.פ. זה מופיע כבר בשורה 2')
@@ -414,12 +404,10 @@ class CustomerImportTest extends TestCase
 
         Livewire::actingAs($this->owner)->test('settings')->set('activeTab', 'import')
             ->set('importFile', UploadedFile::fake()->createWithContent('x.xlsx', file_get_contents($path)))
-            ->call('checkImport')
             ->assertSee('בקובץ חסרות עמודות חובה');
 
         Livewire::actingAs($this->owner)->test('settings')->set('activeTab', 'import')
             ->set('importFile', UploadedFile::fake()->createWithContent('x.csv', 'a,b'))
-            ->call('checkImport')
             ->assertHasErrors('importFile');
     }
 
@@ -431,7 +419,6 @@ class CustomerImportTest extends TestCase
 
         Livewire::actingAs($user)->test('settings')->set('activeTab', 'import')
             ->set('importFile', $this->filledFile([$this->validRow()]))
-            ->call('checkImport')
             ->assertSet('importCheck.valid', 1)
             ->assertSee('ליבוא עצמו נדרשת הרשאת עריכה')
             ->call('runImport');
@@ -447,7 +434,6 @@ class CustomerImportTest extends TestCase
                 $this->validRow(),
                 $this->validRow(['school_name' => 'נועם', 'business_number' => '', 'contact1_email' => 'gone@noam.test', 'contact2_name' => '', 'contact2_email' => '']),
             ]))
-            ->call('checkImport')
             ->assertSet('importCheck.valid', 2)
             ->assertSet('importCheck.smove.linked', 3)
             ->assertSet('importCheck.smove.not_receiving', 1)
@@ -480,7 +466,6 @@ class CustomerImportTest extends TestCase
                 $this->validRow(['school_name' => 'חדש', 'business_number' => '', 'contact1_email' => 'stranger@new.test', 'contact2_name' => '', 'contact2_email' => '']),
                 $this->validRow(['school_name' => 'שלישי', 'business_number' => '', 'contact1_email' => 'n@noam.test', 'contact2_email' => 'unknown@noam.test']),
             ]))
-            ->call('checkImport')
             ->assertSet('importCheck.valid', 3)
             ->assertSet('importCheck.invalidRows', 0)
             ->assertSet('importCheck.errors', [])
@@ -519,7 +504,6 @@ class CustomerImportTest extends TestCase
 
         Livewire::actingAs($this->owner)->test('settings')->set('activeTab', 'import')
             ->set('importFile', $this->filledFile([$this->validRow()]))
-            ->call('checkImport')
             ->assertSee('לא ניתן לקרוא את רשימת התפוצה מ-Smove')
             ->assertSee('אי אפשר לבדוק שאנשי הקשר נמצאים ברשימת התפוצה')
             ->assertDontSee('wire:click="runImport"', false)
@@ -534,7 +518,6 @@ class CustomerImportTest extends TestCase
 
         Livewire::actingAs($this->owner)->test('settings')->set('activeTab', 'import')
             ->set('importFile', $this->filledFile([$this->validRow()]))
-            ->call('checkImport')
             ->assertSee('Smove לא מחובר')
             ->assertDontSee('wire:click="runImport"', false);
 
@@ -548,7 +531,6 @@ class CustomerImportTest extends TestCase
                 $this->validRow(),
                 $this->validRow(['school_name' => 'נועם', 'business_number' => '', 'contact1_email' => 'n@noam.test', 'contact2_name' => '', 'contact2_email' => '']),
             ]))
-            ->call('checkImport')
             ->assertSet('importCheck.valid', 2);
 
         $this->smoveList = array_values(array_filter($this->smoveList, fn ($c) => $c['email'] !== 'n@noam.test'));

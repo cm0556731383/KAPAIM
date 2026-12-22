@@ -49,3 +49,16 @@ Schedule::command('sumit:sync-payments')->twiceDaily(8, 20)->withoutOverlapping(
 // the customer card. Reads the list only, sends nothing. See
 // App\Console\Commands\LinkSmoveContacts.
 Schedule::command('smove:link-contacts')->dailyAt('03:30')->withoutOverlapping();
+
+// Uploaded import files are kept only while their check is on screen. One left
+// behind (the page was closed before importing) is deleted after a few hours,
+// at the business owner's request (2026-12-22): nothing is kept "in memory".
+Schedule::call(function () {
+    $disk = \Illuminate\Support\Facades\Storage::disk('local');
+
+    foreach ($disk->files('imports') as $file) {
+        if ($disk->lastModified($file) < now()->subHours(3)->getTimestamp()) {
+            $disk->delete($file);
+        }
+    }
+})->hourly()->name('imports:delete-leftover-files');

@@ -14,16 +14,23 @@
 
         <div class="card">
             <h3 style="margin:0 0 4px">2. העלאת הקובץ המלא לבדיקה</h3>
-            <form wire:submit="checkCatalogImport" style="display:flex; flex-direction:column; gap:var(--sp-sm)">
-                <input type="file" id="catalogFile" wire:model="catalogFile" wire:key="catalogFile-{{ $catalogPath }}" x-on:click="$el.value = ''" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
-                @error('catalogFile') <div style="{{ $errStyle }}">{{ $message }}</div> @enderror
-                <div>
-                    <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="catalogFile,checkCatalogImport">
-                        <span wire:loading.remove wire:target="checkCatalogImport">בדיקת הקובץ</span>
-                        <span wire:loading wire:target="checkCatalogImport">בודקת…</span>
-                    </button>
+            <div style="display:flex; flex-direction:column; gap:var(--sp-sm)"
+                 x-data="{ state: '', progress: 0, timer: null }"
+                 x-on:livewire-upload-start="state = 'uploading'; progress = 0; clearTimeout(timer); timer = setTimeout(() => { if (state === 'uploading') state = 'stuck' }, 40000)"
+                 x-on:livewire-upload-progress="progress = $event.detail.progress"
+                 x-on:livewire-upload-finish="state = ''; clearTimeout(timer)"
+                 x-on:livewire-upload-error="state = 'error'; clearTimeout(timer)">
+                {{-- The file is checked as soon as it's chosen (updatedCatalogFile); choosing another file replaces the previous check. --}}
+                <input type="file" id="catalogFile" wire:model="catalogFile" wire:key="catalogFile-{{ $catalogPath }}" x-on:click="$el.value = ''; state = ''" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+                <div style="font-size:var(--fs-caption)">
+                    <span x-show="state === 'uploading'" x-cloak>מעלה את הקובץ… <span x-text="progress + '%'"></span></span>
+                    <span x-show="state === ''"><span wire:loading wire:target="catalogFile">בודקת את הקובץ…</span></span>
+                    <span x-show="state === 'error'" x-cloak style="{{ $errStyle }}">הקובץ לא עלה. אם הוא פתוח באקסל — יש לשמור ולסגור אותו, ואז לבחור אותו שוב.</span>
+                    <span x-show="state === 'stuck'" x-cloak style="{{ $errStyle }}">הקובץ לא הגיע למערכת. יש לסגור את הקובץ באקסל, לרענן את הדף ולבחור אותו שוב. אם זה חוזר — לשמור עותק בשם חדש (למשל על שולחן העבודה) ולהעלות אותו.</span>
                 </div>
-            </form>
+                @error('catalogFile') <div style="{{ $errStyle }}">{{ $message }}</div> @enderror
+                <p class="text-text-secondary" style="font-size:var(--fs-caption); margin:0">הקובץ נבדק מיד עם הבחירה. בחירת קובץ חדש מחליפה את הקודם.</p>
+            </div>
         </div>
     </div>
 

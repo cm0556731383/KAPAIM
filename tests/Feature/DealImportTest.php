@@ -141,7 +141,6 @@ class DealImportTest extends TestCase
                 ],
                 ['customer' => 'נועם', 'class_tier' => '1–2 כיתות', 'item1' => 'מארז: מנוי תשפ"ז'],
             ]))
-            ->call('checkDealImport')
             ->assertHasNoErrors()
             ->assertSet('dealCheck.invalid', [])
             ->tap(fn () => $this->assertSame(0, Deal::count()))
@@ -179,7 +178,6 @@ class DealImportTest extends TestCase
                 ['customer' => 'אורות', 'item1' => 'מארז: מנוי תשפ"ז', 'item2' => 'מארז: מנוי תשפ"ז', 'payment_method' => 'ביטקוין'],
                 ['customer' => 'נועם', 'class_tier' => '5–6 כיתות', 'item1' => 'מוגנות'],
             ]))
-            ->call('checkDealImport')
             ->assertSee('אין במערכת לקוחה בשם זה')
             ->assertSee('wire:model="dealFixes.3.item1"', false);
 
@@ -239,8 +237,7 @@ class DealImportTest extends TestCase
                 ['customer' => 'נועם', 'item1' => 'מארז: מנוי תשפ"ה'],
                 ['customer' => 'נועם', 'item1' => 'מארז: מנוי תשפ"ז', 'purchased_at' => '01/10/2026'],
                 ['customer' => 'נועם', 'item1' => 'מארז: מנוי תשפ"ז', 'purchased_at' => '02/10/2026'],
-            ]))
-            ->call('checkDealImport');
+            ]));
 
         $invalid = collect($component->get('dealCheck.invalid'))->keyBy('row');
         $this->assertSame('ללקוחה כבר יש מנוי פעיל במארז זה.', $invalid[2]['fields']['item1']['message']);
@@ -257,7 +254,6 @@ class DealImportTest extends TestCase
 
         $this->screen()
             ->set('dealFile', $this->filledFile([['customer' => 'נועם', 'purchased_at' => '01/09/2024', 'item1' => 'מארז: מנוי תשפ"ה']]))
-            ->call('checkDealImport')
             ->assertSet('dealCheck.invalid', [])
             ->call('runDealImport');
 
@@ -282,7 +278,6 @@ class DealImportTest extends TestCase
                 ],
                 ['customer' => 'נועם', 'class_tier' => '1–2 כיתות', 'item1' => 'מוגנות', 'contract_state' => 'נשלח'],
             ]))
-            ->call('checkDealImport')
             ->assertSet('dealCheck.invalid', [])
             ->assertSee('חוזה: נחתם 03/09/2026')
             ->call('runDealImport')
@@ -335,8 +330,7 @@ class DealImportTest extends TestCase
                 'invoice_number' => '77',
             ], [
                 'customer' => 'נועם', 'class_tier' => '1–2 כיתות', 'item1' => 'מוגנות', 'invoice_number' => '78',
-            ]]))
-            ->call('checkDealImport');
+            ]]));
 
         $invalid = collect($component->get('dealCheck.invalid'))->keyBy('row');
         $this->assertSame(['quote_state', 'order_form_state', 'contract_date', 'invoice_state'], array_values(array_filter(array_keys($invalid[2]['fields']), fn ($k) => $invalid[2]['fields'][$k]['message'] !== null)));
@@ -375,7 +369,6 @@ class DealImportTest extends TestCase
                     'invoice_state' => 'הופקה ונשלחה', 'pay1_method' => 'העברה בנקאית', 'pay1_amount' => '400',
                 ],
             ]))
-            ->call('checkDealImport')
             ->assertSet('dealCheck.invalid', [])
             ->assertSee('קבלה R-1')
             ->call('runDealImport')
@@ -415,7 +408,6 @@ class DealImportTest extends TestCase
                 ],
                 ['customer' => 'נועם', 'class_tier' => '1–2 כיתות', 'item1' => 'מוגנות', 'includes_vat' => 'לא'],
             ]))
-            ->call('checkDealImport')
             ->assertSet('dealCheck.invalid', [])
             ->assertSee('כולל מע"מ', false)
             ->call('runDealImport')
@@ -435,7 +427,6 @@ class DealImportTest extends TestCase
         // Anything but yes / no is an error.
         $this->screen()
             ->set('dealFile', $this->filledFile([['customer' => 'אורות', 'item1' => 'מוגנות', 'includes_vat' => 'אולי']]))
-            ->call('checkDealImport')
             ->assertSee('יש לבחור כן או לא.');
     }
 
@@ -504,8 +495,7 @@ class DealImportTest extends TestCase
                 'pay2_amount' => '200',
                 'pay3_method' => 'ביטקוין', 'pay3_amount' => '-5', 'pay3_date' => '01/01/2030',
                 'pay4_receipt' => 'R-9',
-            ]]))
-            ->call('checkDealImport');
+            ]]));
 
         $fields = collect($component->get('dealCheck.invalid'))->sole()['fields'];
         $this->assertStringContainsString('הופקה ונשלחה', $fields['invoice_state']['message']);
@@ -542,7 +532,6 @@ class DealImportTest extends TestCase
                 'invoice_state' => 'הופקה ונשלחה', 'invoice_date' => '10/09/2026',
                 'pay1_amount' => '700',
             ]]))
-            ->call('checkDealImport')
             ->assertSet('dealCheck.invalid', [])
             ->assertSee('תשלום לא ידוע')
             ->call('runDealImport')
@@ -572,7 +561,6 @@ class DealImportTest extends TestCase
 
         Livewire::actingAs($user)->test('settings')->set('activeTab', 'import')->set('importKind', 'deals')
             ->set('dealFile', $this->filledFile([['customer' => 'אורות', 'item1' => 'תוכנית: מוגנות']]))
-            ->call('checkDealImport')
             ->assertSee('ליבוא עצמו נדרשת הרשאת עריכה בהגדרות ובלקוחות')
             ->call('runDealImport');
 

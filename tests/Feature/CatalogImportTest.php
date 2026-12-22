@@ -123,7 +123,6 @@ class CatalogImportTest extends TestCase
                     ['name' => 'מנוי שנתי', 'price' => 5000, 'price_5_6' => 7000, 'school_year' => 'תשפ"ח', 'programs' => 'זהירות בדרכים', 'included_bundles' => 'מארז בסיס'],
                 ],
             ]))
-            ->call('checkCatalogImport')
             ->assertHasNoErrors()
             ->assertSet('catalogCheck.fileError', null)
             ->assertSet('catalogCheck.invalid', [])
@@ -183,7 +182,6 @@ class CatalogImportTest extends TestCase
                     ['name' => 'מארז', 'price' => 900, 'school_year' => '5787', 'included_bundles' => 'משהו'],
                 ],
             ]))
-            ->call('checkCatalogImport')
             ->assertSee('כבר קיימת בקטלוג')
             ->assertSee('השם מופיע כבר בשורה 3')
             ->assertSee('wire:model="catalogFixes.programs.3.price"', false);
@@ -232,8 +230,7 @@ class CatalogImportTest extends TestCase
                     ['name' => 'מנוי תשפ"ז', 'price' => 120, 'school_year' => '5787'],
                     ['name' => 'מנוי מושבת', 'price' => 100, 'school_year' => 'תשפ"ה', 'is_active' => 'לא', 'included_bundles' => 'מנוי ישן'],
                 ],
-            ]))
-            ->call('checkCatalogImport');
+            ]));
 
         $invalid = collect($component->get('catalogCheck.invalid'))->keyBy(fn ($r) => $r['sheet'].$r['row']);
         $this->assertSame(['programs3', 'subscriptions4'], $invalid->keys()->all());
@@ -254,8 +251,7 @@ class CatalogImportTest extends TestCase
                     ['name' => 'מנוי בלי שנה', 'price' => 100],
                     ['name' => 'מנוי שנה שגויה', 'price' => 100, 'school_year' => 'בקרוב'],
                 ],
-            ]))
-            ->call('checkCatalogImport');
+            ]));
 
         $invalid = collect($component->get('catalogCheck.invalid'))->keyBy(fn ($r) => $r['sheet'].$r['row']);
         $this->assertSame(['subscriptions2', 'subscriptions3'], $invalid->keys()->all());
@@ -280,7 +276,6 @@ class CatalogImportTest extends TestCase
 
         $this->screen()
             ->set('catalogFile', UploadedFile::fake()->createWithContent('x.xlsx', file_get_contents($path)))
-            ->call('checkCatalogImport')
             ->assertSee('הקובץ במבנה הישן');
     }
 
@@ -293,7 +288,6 @@ class CatalogImportTest extends TestCase
 
         $this->screen()
             ->set('catalogFile', UploadedFile::fake()->createWithContent('x.xlsx', file_get_contents($path)))
-            ->call('checkCatalogImport')
             ->assertSee('בקובץ אין גיליון &quot;תוכניות&quot;, &quot;מארזים&quot; או &quot;מנויים&quot;', false);
     }
 
@@ -306,7 +300,6 @@ class CatalogImportTest extends TestCase
 
         Livewire::actingAs($user)->test('settings')->set('activeTab', 'import')->set('importKind', 'catalog')
             ->set('catalogFile', $this->filledFile(['programs' => [['name' => 'א', 'price' => 10]]]))
-            ->call('checkCatalogImport')
             ->assertSee('ליבוא עצמו נדרשת הרשאת עריכה בהגדרות ובקטלוג')
             ->call('runCatalogImport');
 

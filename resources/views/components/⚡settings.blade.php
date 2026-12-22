@@ -163,6 +163,21 @@ class extends Component
      */
     // ----- יבוא נתונים -----
 
+    /**
+     * A file was chosen: forget the previous file and its check at once (the
+     * stored copy is deleted), then check the new one — no extra button.
+     */
+    public function updatedImportFile(): void
+    {
+        $this->discardImportFile();
+        $this->reset(['importCheck', 'importId', 'importApproveUnlisted', 'importFixes']);
+        $this->resetValidation('importFile');
+
+        if ($this->importFile) {
+            $this->checkImport(app(\App\Services\CustomerImport::class));
+        }
+    }
+
     /** Reads the uploaded file and checks every row — nothing is saved yet. */
     public function checkImport(\App\Services\CustomerImport $import): void
     {
@@ -390,6 +405,18 @@ class extends Component
     #[\Livewire\Attributes\Locked]
     public array $catalogResult = [];
 
+    /** A file was chosen: forget the previous one and its check at once, then check the new one. */
+    public function updatedCatalogFile(): void
+    {
+        $this->discardCatalogFile();
+        $this->reset(['catalogCheck', 'catalogFixes', 'catalogResult']);
+        $this->resetValidation('catalogFile');
+
+        if ($this->catalogFile) {
+            $this->checkCatalogImport(app(\App\Services\CatalogImport::class));
+        }
+    }
+
     public function checkCatalogImport(\App\Services\CatalogImport $import): void
     {
         $this->validate(['catalogFile' => ['required', 'file', 'max:10240', 'mimes:xlsx']], [
@@ -559,6 +586,18 @@ class extends Component
     private function canImportDeals(): bool
     {
         return auth()->user()->hasPermission('settings', 'edit') && auth()->user()->hasPermission('customers', 'edit');
+    }
+
+    /** A file was chosen: forget the previous one and its check at once, then check the new one. */
+    public function updatedDealFile(): void
+    {
+        $this->discardDealFile();
+        $this->reset(['dealCheck', 'dealFixes', 'dealImportId']);
+        $this->resetValidation('dealFile');
+
+        if ($this->dealFile) {
+            $this->checkDealImport(app(\App\Services\DealImport::class));
+        }
     }
 
     public function checkDealImport(\App\Services\DealImport $import): void
@@ -1985,16 +2024,23 @@ class extends Component
 
             <div class="card">
                 <h3 style="margin:0 0 4px">2. העלאת הקובץ המלא לבדיקה</h3>
-                <form wire:submit="checkImport" style="display:flex; flex-direction:column; gap:var(--sp-sm)">
-                    <input type="file" id="importFile" wire:model="importFile" wire:key="importFile-{{ $importPath }}" x-on:click="$el.value = ''" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
-                    @error('importFile') <div style="{{ $errStyle }}">{{ $message }}</div> @enderror
-                    <div>
-                        <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="importFile,checkImport">
-                            <span wire:loading.remove wire:target="checkImport">בדיקת הקובץ</span>
-                            <span wire:loading wire:target="checkImport">בודקת…</span>
-                        </button>
+                <div style="display:flex; flex-direction:column; gap:var(--sp-sm)"
+                     x-data="{ state: '', progress: 0, timer: null }"
+                     x-on:livewire-upload-start="state = 'uploading'; progress = 0; clearTimeout(timer); timer = setTimeout(() => { if (state === 'uploading') state = 'stuck' }, 40000)"
+                     x-on:livewire-upload-progress="progress = $event.detail.progress"
+                     x-on:livewire-upload-finish="state = ''; clearTimeout(timer)"
+                     x-on:livewire-upload-error="state = 'error'; clearTimeout(timer)">
+                    {{-- The file is checked as soon as it's chosen (updatedImportFile); choosing another file replaces the previous check. --}}
+                    <input type="file" id="importFile" wire:model="importFile" wire:key="importFile-{{ $importPath }}" x-on:click="$el.value = ''; state = ''" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+                    <div style="font-size:var(--fs-caption)">
+                        <span x-show="state === 'uploading'" x-cloak>מעלה את הקובץ… <span x-text="progress + '%'"></span></span>
+                        <span x-show="state === ''"><span wire:loading wire:target="importFile">בודקת את הקובץ…</span></span>
+                        <span x-show="state === 'error'" x-cloak style="{{ $errStyle }}">הקובץ לא עלה. אם הוא פתוח באקסל — יש לשמור ולסגור אותו, ואז לבחור אותו שוב.</span>
+                        <span x-show="state === 'stuck'" x-cloak style="{{ $errStyle }}">הקובץ לא הגיע למערכת. יש לסגור את הקובץ באקסל, לרענן את הדף ולבחור אותו שוב. אם זה חוזר — לשמור עותק בשם חדש (למשל על שולחן העבודה) ולהעלות אותו.</span>
                     </div>
-                </form>
+                    @error('importFile') <div style="{{ $errStyle }}">{{ $message }}</div> @enderror
+                    <p class="text-text-secondary" style="font-size:var(--fs-caption); margin:0">הקובץ נבדק מיד עם הבחירה. בחירת קובץ חדש מחליפה את הקודם.</p>
+                </div>
             </div>
         </div>
 
