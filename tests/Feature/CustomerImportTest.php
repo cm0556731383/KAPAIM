@@ -160,6 +160,7 @@ class CustomerImportTest extends TestCase
         $customer = $school->customer;
         $this->assertSame('לא פעילה', $customer->status->name);
         $this->assertSame('2025-03-15', $customer->converted_at->toDateString());
+        $this->assertNotNull($customer->imported_at);
         $this->assertSame(LeadSource::where('name', 'פייסבוק')->value('id'), $customer->lead->lead_source_id);
         $this->assertNotNull($customer->lead->converted_at);
 

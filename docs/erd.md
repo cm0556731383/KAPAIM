@@ -211,6 +211,7 @@ erDiagram
         string lead_id FK
         string status_id FK
         datetime converted_at
+        datetime imported_at
         datetime created_at
         datetime updated_at
     }

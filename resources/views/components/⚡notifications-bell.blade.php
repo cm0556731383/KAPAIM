@@ -7,8 +7,7 @@ use Livewire\Component;
 
 /**
  * The bell (2026-12-22): process alerts — integration failures, contacts
- * missing in Smove, documents that didn't go out, subscriptions behind on
- * supply (DashboardMetrics::alerts()). Shown in the top bar of every page
+ * missing in Smove, documents that didn't go out (DashboardMetrics::alerts()). Shown in the top bar of every page
  * and on the work screen's greeting band; refreshes itself every minute.
  */
 new class extends Component

@@ -145,12 +145,77 @@ class DashboardTest extends TestCase
             ->assertSee('אין רשומות לתקופה הזו');
     }
 
+    /** 2026-12-22: past deals and imported customers stay out of the figures and their records. */
+    public function test_past_deals_and_imported_customers_are_left_out(): void
+    {
+        $metrics = app(\App\Services\DashboardMetrics::class);
+        [$start, $end] = \App\Services\DashboardMetrics::periodRange('month');
+        $cash = \App\Models\PaymentMethod::create(['name' => 'העברה', 'type' => 'bank_transfer', 'is_active' => true]);
+        $active = StatusDefinition::firstOrCreate(['scope' => 'subscription', 'name' => \App\Models\Subscription::ACTIVE_STATUS_NAME], ['is_active' => true, 'sort_order' => 1]);
+
+        $deal = $this->createDealWithOpenCollectionTask();
+        $deal->fresh()->recordPayment($deal->fresh()->version, 150, now()->toDateString(), $cash->id);
+        $subscription = \App\Models\Subscription::create([
+            'customer_id' => $deal->customer_id, 'deal_id' => $deal->id, 'status_id' => $active->id,
+            'start_date' => now()->subMonths(4)->toDateString(), 'first_month_date' => now()->subMonths(4)->toDateString(), 'agreed_price' => 500,
+        ]);
+        $subscription->deliveries()->updateOrCreate(['sequence_number' => 1], ['is_supplied' => true, 'supplied_at' => now()->toDateString()]);
+        $programId = $deal->items()->value('program_id');
+
+        $figures = fn () => [
+            $metrics->sales($this->owner, $start, $end)['count'],
+            $metrics->received($this->owner, $start, $end)['count'],
+            $metrics->subscriptions($this->owner, $start, $end)['active'],
+            $metrics->subscriptions($this->owner, $start, $end)['suppliedThisMonth'],
+            $metrics->programStats($this->owner, $start, $end, [$programId])->sole()['deals'],
+            $metrics->leads($this->owner, $start, $end)['new'],
+            $metrics->leads($this->owner, $start, $end)['converted'],
+        ];
+        $rows = fn () => collect(['sales', 'received', 'subs_active', "program:{$programId}", 'leads_new', 'leads_converted'])
+            ->map(fn ($key) => $metrics->drill($this->owner, $key, $start, $end, '')['rows']->count())->all();
+
+        $this->assertSame([1, 1, 1, 1, 1, 1, 1], $figures());
+        $this->assertSame([1, 1, 1, 1, 1, 1], $rows());
+
+        // Behind on supply (one of five months) is no alert, in the bell or on the dashboard.
+        $this->assertFalse($metrics->alerts($this->owner)->contains('key', 'sub-'.$subscription->id));
+        \Livewire\Livewire::actingAs($this->owner)->test('home')->assertSee('תוכניות סומנו כנשלחו החודש')->assertDontSee('בפיגור');
+
+        // An imported customer isn't a new lead or customer, but her new deal counts.
+        $deal->customer->update(['imported_at' => now()]);
+        $this->assertSame([1, 1, 1, 1, 1, 0, 0], $figures());
+        $this->assertSame([1, 1, 1, 1, 0, 0], $rows());
+
+        $deal->fresh()->update(['is_past_deal' => true]);
+        $this->assertSame([0, 0, 0, 0, 0, 0, 0], $figures());
+        $this->assertSame([0, 0, 0, 0, 0, 0], $rows());
+
+        // The same for a customer opened by hand whose deals are all past.
+        $deal->customer->update(['imported_at' => null]);
+        $this->assertSame([0, 0, 0, 0, 0, 0, 0], $figures());
+
+        // Subscriptions of the current school year count even on a past (imported) deal; an earlier year's don't.
+        $year = \App\Services\HebrewCalendar::schoolYearFor(now());
+        $bundle = \App\Models\Bundle::create(['name' => 'מנוי שנתי', 'price' => 500, 'is_subscription_type' => true, 'school_year' => $year, 'is_active' => true]);
+        $deal->items()->create(['bundle_id' => $bundle->id, 'name_snapshot' => $bundle->name, 'amount' => 0, 'sort_order' => 2]);
+        $subscription->update(['cancelled_at' => now()->toDateString()]);
+        // A day past the end: sqlite keeps the date with a time, so today's wouldn't match today's end.
+        $stats = fn () => array_diff_key($metrics->subscriptions($this->owner, $start, $end->addDay()), ['month' => 1]);
+
+        $this->assertSame(['active' => 1, 'cancelled' => 1, 'suppliedThisMonth' => 1], $stats());
+        $this->assertCount(1, $metrics->drill($this->owner, 'subs_active', $start, $end, '')['rows']);
+        $this->assertSame(0, $metrics->sales($this->owner, $start, $end)['count']);
+
+        $bundle->update(['school_year' => $year - 1]);
+        $this->assertSame(['active' => 0, 'cancelled' => 0, 'suppliedThisMonth' => 0], $stats());
+    }
+
     public function test_every_drill_down_opens_for_the_owner(): void
     {
         $this->createDealWithOpenCollectionTask();
         $page = \Livewire\Livewire::actingAs($this->owner)->test('home');
 
-        foreach (['sales', 'received', 'balance:all', 'balance:overdue', 'balance:upcoming', 'balance:covered', 'tasks_overdue', 'leads_new', 'leads_open', 'leads_converted', 'followups', 'subs_active', 'subs_behind', 'subs_cancelled'] as $key) {
+        foreach (['sales', 'received', 'balance:all', 'balance:overdue', 'balance:upcoming', 'balance:covered', 'tasks_overdue', 'leads_new', 'leads_open', 'leads_converted', 'followups', 'subs_active', 'subs_cancelled'] as $key) {
             $page->call('openDrill', $key)->assertOk()->assertSee('רשומות');
         }
 

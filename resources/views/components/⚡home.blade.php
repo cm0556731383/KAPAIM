@@ -524,7 +524,7 @@ class extends Component
         </div>
 
         @if ($this->subscriptionStats)
-            @php $sub = $this->subscriptionStats; $supplyPct = $sub['active'] ? round($sub['onTrack'] / $sub['active'] * 100) : 100; @endphp
+            @php $sub = $this->subscriptionStats; @endphp
             <div class="card dash-subs">
                 <h3>מנויות</h3>
                 <div class="subs-grid">
@@ -537,11 +537,9 @@ class extends Component
                         <span>ביטולים בתקופה</span>
                     </button>
                 </div>
-                <button type="button" class="supply" wire:click="openDrill('{{ $sub['behind'] ? 'subs_behind' : 'subs_active' }}')">
-                    <span class="supply-ring" style="--pct: {{ $supplyPct }}" aria-hidden="true"><span class="ltr-num">{{ $supplyPct }}%</span></span>
+                <button type="button" class="supply" wire:click="openDrill('subs_active')">
                     <span class="supply-text">
                         <strong>אספקת התוכנית החודשית · {{ $sub['month'] }}</strong>
-                        <span>{{ $sub['onTrack'] }} מנויות קיבלו את התוכנית בזמן{{ $sub['behind'] ? ', '.$sub['behind'].' בפיגור' : '' }}</span>
                         <span>{{ $sub['suppliedThisMonth'] }} תוכניות סומנו כנשלחו החודש</span>
                     </span>
                 </button>
@@ -554,16 +552,9 @@ class extends Component
         <div class="card dash-programs">
             <div class="dash-programs-head">
                 <h3>מכירות והתעניינות לפי תוכניות</h3>
-                <div x-data="{ open: false }" class="program-picker" @click.outside="open = false">
-                    <button type="button" class="btn btn-ghost btn-sm" @click="open = ! open">{{ $pickedPrograms ? 'תוכניות שנבחרו ('.count($pickedPrograms).')' : 'בחירת תוכניות' }}</button>
-                    <div class="program-picker-panel" x-show="open" x-cloak style="display:none">
-                        @foreach ($this->programOptions as $option)
-                            <label><input type="checkbox" value="{{ $option->id }}" wire:model.live="pickedPrograms"> {{ $option->name }}</label>
-                        @endforeach
-                        @if ($pickedPrograms)
-                            <button type="button" class="btn btn-ghost btn-sm" wire:click="$set('pickedPrograms', [])">ניקוי — להציג את הפעילות ביותר</button>
-                        @endif
-                    </div>
+                <div class="program-picker">
+                    <x-multi-filter model="pickedPrograms" label="בחירת תוכניות להצגה" all-label="הפעילות ביותר בתקופה" :selected="$pickedPrograms"
+                        :groups="['אפשר לבחור עד 8 תוכניות' => $this->programOptions->pluck('name', 'id')]" />
                 </div>
             </div>
             <div class="program-rows">

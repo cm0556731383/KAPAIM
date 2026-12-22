@@ -30,6 +30,13 @@ use Illuminate\Support\Str;
  * the records behind it (drill()). Read-only; the older per-item lists stay
  * in App\Services\DashboardSummary.
  *
+ * Data from before the system stays out of every figure (2026-12-22, business
+ * owner's request): past deals (is_past_deal — every imported deal is one) with
+ * their payments and programs, and in the lead counts the
+ * customers from before it: imported ones (customers.imported_at) and those
+ * whose deals are all past. A new deal of such a customer counts. Subscriptions
+ * are the exception: every one of the current school year counts, imported too.
+ *
  * Permissions follow the screens the numbers come from: money =
  * payments.view, deals/subscriptions/programs = customers.view (deals and
  * subscriptions alias to it), leads = leads.view (own leads only without
@@ -94,7 +101,7 @@ class DashboardMetrics
     /** Deals sold in the period (by purchase date), cancelled ones left out. */
     public function salesQuery(CarbonImmutable $start, CarbonImmutable $end): Builder
     {
-        return Deal::whereBetween('purchased_at', [$start, $end])
+        return Deal::needsHandling()->whereBetween('purchased_at', [$start, $end])
             ->whereHas('status', fn (Builder $q) => $q->where('name', '!=', Deal::CANCELLED_STATUS_NAME));
     }
 
@@ -120,6 +127,7 @@ class DashboardMetrics
     public function receivedPayments(CarbonImmutable $start, CarbonImmutable $end): Collection
     {
         return Payment::with(['paymentMethod', 'deal.customer.school'])
+            ->whereHas('deal', fn (Builder $q) => $q->needsHandling())
             ->where(fn (Builder $q) => $q
                 ->where(fn (Builder $n) => $n
                     ->whereDoesntHave('paymentMethod', fn (Builder $m) => $m->where('type', 'check'))
@@ -276,7 +284,12 @@ class DashboardMetrics
 
     public function leadsQuery(User $user): Builder
     {
-        return Lead::query()->when(
+        // Customers from before the system have a lead too, converted as they were entered.
+        return Lead::whereDoesntHave('customer', fn (Builder $q) => $q
+            ->whereNotNull('imported_at')
+            ->orWhere(fn (Builder $c) => $c
+                ->whereHas('deals', fn (Builder $d) => $d->where('is_past_deal', true))
+                ->whereDoesntHave('deals', fn (Builder $d) => $d->needsHandling())))->when(
             ! $user->hasPermission('leads-all', 'view'),
             fn (Builder $q) => $q->where('assigned_user_id', $user->id)->whereNull('converted_at'),
         );
@@ -321,16 +334,29 @@ class DashboardMetrics
         return $month;
     }
 
-    /** @return Collection<int, Subscription> active, with suppliedCount/currentMonth/behind set */
+    /**
+     * The subscriptions the dashboard covers: every one of the current school
+     * year, imported ones too, and any other whose deal isn't a past deal.
+     */
+    private function subscriptionsQuery(): Builder
+    {
+        $year = HebrewCalendar::schoolYearFor(CarbonImmutable::today());
+
+        return Subscription::whereHas('deal', fn (Builder $q) => $q->where(fn (Builder $d) => $d
+            ->needsHandling()
+            ->orWhereHas('items.bundle', fn (Builder $b) => $b->where('is_subscription_type', true)->where('school_year', $year))));
+    }
+
+    /** @return Collection<int, Subscription> active, with dash_supplied/dash_month set */
     public function activeSubscriptions(): Collection
     {
-        return Subscription::whereHas('status', fn (Builder $q) => $q->where('name', Subscription::ACTIVE_STATUS_NAME))
+        return $this->subscriptionsQuery()
+            ->whereHas('status', fn (Builder $q) => $q->where('name', Subscription::ACTIVE_STATUS_NAME))
             ->with(['customer.school', 'deliveries', 'status'])
             ->get()
             ->each(function (Subscription $s) {
                 $s->dash_supplied = $s->deliveries->where('is_supplied', true)->count();
                 $s->dash_month = self::currentSubscriptionMonth($s);
-                $s->dash_behind = $s->dash_supplied < $s->dash_month;
             })
             ->sortBy(fn (Subscription $s) => $s->customer?->school?->name ?? '', SORT_STRING)
             ->values();
@@ -338,24 +364,22 @@ class DashboardMetrics
 
     public function cancelledSubscriptionsQuery(CarbonImmutable $start, CarbonImmutable $end): Builder
     {
-        return Subscription::whereNotNull('cancelled_at')->whereBetween('cancelled_at', [$start->toDateString(), $end->toDateString()]);
+        return $this->subscriptionsQuery()
+            ->whereNotNull('cancelled_at')->whereBetween('cancelled_at', [$start->toDateString(), $end->toDateString()]);
     }
 
-    /** @return array{active: int, cancelled: int, behind: int, onTrack: int, suppliedThisMonth: int, month: ?string}|null */
+    /** @return array{active: int, cancelled: int, suppliedThisMonth: int, month: ?string}|null */
     public function subscriptions(User $user, CarbonImmutable $start, CarbonImmutable $end): ?array
     {
         if (! $user->hasPermission('subscriptions', 'view')) {
             return null;
         }
 
-        $active = $this->activeSubscriptions();
-
         return [
-            'active' => $active->count(),
+            'active' => $this->activeSubscriptions()->count(),
             'cancelled' => $this->cancelledSubscriptionsQuery($start, $end)->count(),
-            'behind' => $active->where('dash_behind', true)->count(),
-            'onTrack' => $active->where('dash_behind', false)->count(),
             'suppliedThisMonth' => \App\Models\SubscriptionDelivery::where('is_supplied', true)
+                ->whereIn('subscription_id', $this->subscriptionsQuery()->select('subscriptions.id'))
                 ->whereBetween('supplied_at', [now()->startOfMonth()->toDateString(), now()->endOfMonth()->toDateString()])->count(),
             'month' => HebrewCalendar::monthLabel(now()),
         ];
@@ -376,7 +400,7 @@ class DashboardMetrics
         }
 
         $lines = DealItem::whereNotNull('program_id')
-            ->whereHas('deal', fn (Builder $q) => $q->whereBetween('purchased_at', [$start, $end])
+            ->whereHas('deal', fn (Builder $q) => $q->needsHandling()->whereBetween('purchased_at', [$start, $end])
                 ->whereHas('status', fn (Builder $s) => $s->where('name', '!=', Deal::CANCELLED_STATUS_NAME)))
             ->get(['deal_id', 'program_id', 'amount'])
             ->groupBy('program_id');
@@ -419,7 +443,8 @@ class DashboardMetrics
      * Process alerts for the bell: something went wrong or got stuck —
      * integration failures, contacts missing in Smove, an order form and
      * contract that didn't go out after an online confirmation, new data
-     * waiting for approval, and subscriptions behind on their monthly program.
+     * waiting for approval. A subscription behind on supply is no alert
+     * (2026-12-22, business owner's request).
      *
      * @return Collection<int, array{key: string, label: string, subtitle: string, url: string, level: string, dismissible: bool}>
      */
@@ -484,18 +509,6 @@ class DashboardMetrics
                         ->filter(fn ($line) => str_starts_with($line, '• '))
                         ->map(fn ($line) => substr($line, strlen('• ')))->implode(', '), 90),
                     'url' => route('customer-detail', $task->customer),
-                    'level' => 'warning',
-                    'dismissible' => false,
-                ]));
-        }
-
-        if ($user->hasPermission('subscriptions', 'view')) {
-            $this->activeSubscriptions()->where('dash_behind', true)
-                ->each(fn (Subscription $s) => $alerts->push([
-                    'key' => 'sub-'.$s->id,
-                    'label' => ($s->customer?->school?->name ?? '—').': המנוי בפיגור אספקה',
-                    'subtitle' => "סופקו {$s->dash_supplied} תוכניות, וכבר עברו {$s->dash_month} חודשי מנוי",
-                    'url' => route('customer-detail', ['customer' => $s->customer_id, 'tab' => 'subscription']),
                     'level' => 'warning',
                     'dismissible' => false,
                 ]));
@@ -652,25 +665,20 @@ class DashboardMetrics
                 return ['title' => 'Follow Up להיום ובאיחור', 'rows' => $rows, 'pageUrl' => route('leads'), 'pageLabel' => 'לדף הלידים', 'total' => null];
 
             case 'subs_active':
-            case 'subs_behind':
                 if (! $user->hasPermission('subscriptions', 'view')) {
                     return null;
                 }
-                $subs = $this->activeSubscriptions();
-                if ($kind === 'subs_behind') {
-                    $subs = $subs->where('dash_behind', true);
-                }
-                $rows = $subs->map(fn (Subscription $s) => [
+                $rows = $this->activeSubscriptions()->map(fn (Subscription $s) => [
                     'label' => $s->customer?->school?->name ?? '—',
                     'sub' => "סופקו {$s->dash_supplied} מתוך ".Subscription::TOTAL_DELIVERIES." · חודש מנוי {$s->dash_month}",
                     'amount' => null,
                     'date' => null,
                     'url' => route('customer-detail', ['customer' => $s->customer_id, 'tab' => 'subscription']),
-                    'badge' => $s->dash_behind ? 'בפיגור' : 'בזמן',
-                    'badgeClass' => $s->dash_behind ? 'badge-warning' : 'badge-success',
+                    'badge' => null,
+                    'badgeClass' => null,
                 ])->values();
 
-                return ['title' => $kind === 'subs_behind' ? 'מנויות בפיגור אספקה' : 'מנויות פעילות', 'rows' => $rows, 'pageUrl' => route('customers'), 'pageLabel' => 'לדף הלקוחות', 'total' => null];
+                return ['title' => 'מנויות פעילות', 'rows' => $rows, 'pageUrl' => route('customers'), 'pageLabel' => 'לדף הלקוחות', 'total' => null];
 
             case 'subs_cancelled':
                 if (! $user->hasPermission('subscriptions', 'view')) {
@@ -696,7 +704,7 @@ class DashboardMetrics
                 }
                 $rows = collect();
                 if ($user->hasPermission('customers', 'view')) {
-                    $rows = Deal::withItem($program)->whereBetween('purchased_at', [$start, $end])
+                    $rows = Deal::withItem($program)->needsHandling()->whereBetween('purchased_at', [$start, $end])
                         ->whereHas('status', fn (Builder $s) => $s->where('name', '!=', Deal::CANCELLED_STATUS_NAME))
                         ->with(['customer.school', 'items'])->orderByDesc('purchased_at')->get()
                         ->map(fn (Deal $d) => array_merge($dealRow($d, $money ? (float) $d->items->where('program_id', $program->id)->sum('amount') : null, null, 'רכשה', 'badge-success'), ['date' => $d->purchased_at]));

@@ -820,6 +820,7 @@ class CustomerImport
         $linked = array_intersect_key($smove['members'], array_flip($emails));
 
         $customer = $this->createCustomer($data, $user, $activityLogger, $linked, array_keys($linked));
+        $customer->update(['imported_at' => now()]);
 
         foreach ($linked as $member) {
             $this->smoveStats['linked']++;

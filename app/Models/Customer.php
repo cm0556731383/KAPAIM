@@ -19,7 +19,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * rule, not a schema one; each branch simply has its own School/Lead row
  * and therefore converts to its own Customer row here.
  */
-#[Fillable(['school_id', 'lead_id', 'status_id', 'converted_at'])]
+#[Fillable(['school_id', 'lead_id', 'status_id', 'converted_at', 'imported_at'])]
 class Customer extends Model
 {
     use HasFactory;
@@ -35,6 +35,8 @@ class Customer extends Model
     {
         return [
             'converted_at' => 'datetime',
+            // Set when the customer came from an Excel import; the dashboard leaves her out.
+            'imported_at' => 'datetime',
         ];
     }
 
