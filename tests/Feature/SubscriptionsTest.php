@@ -1179,6 +1179,22 @@ class SubscriptionsTest extends TestCase
         $this->assertTrue($subscription->customer->fresh()->purchasedPrograms()->has($inIncluded->id));
     }
 
+    public function test_a_subscription_bundle_holding_only_bundles_lists_them(): void
+    {
+        $subscription = $this->openSubscription();
+        $bundle = $subscription->deal->subscriptionBundle();
+        $bundle->programs()->detach();
+        $included = Bundle::create(['name' => 'תשרי', 'price' => 100, 'is_active' => true]);
+        $included->programs()->attach(Program::create(['name' => 'תוכנית תשרי', 'price' => 100, 'is_active' => true])->id);
+        $bundle->includedBundles()->attach($included->id);
+
+        $this->assertSame(['b:'.$included->id => 'מארז: תשרי'], $subscription->fresh()->choosableItems());
+
+        Livewire::actingAs($this->owner)->test('customer-detail', ['customer' => $subscription->customer])
+            ->set('activeTab', 'subscription')
+            ->assertOk()->assertSee('מארז: תשרי')->assertDontSee('תוכנית תשרי');
+    }
+
     private function openSubscription(float $agreedAmount = 4200): Subscription
     {
         $customer = $this->createCustomer();

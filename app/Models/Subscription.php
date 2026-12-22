@@ -348,9 +348,15 @@ class Subscription extends Model
      */
     public function choosableItems(): array
     {
-        return $this->choosablePrograms()->mapWithKeys(fn (Program $p) => ['p:'.$p->id => $p->name])
-            ->merge($this->choosableBundles()->mapWithKeys(fn (Bundle $b) => ['b:'.$b->id => 'מארז: '.$b->name]))
-            ->all();
+        $items = [];
+        foreach ($this->choosablePrograms() as $program) {
+            $items['p:'.$program->id] = $program->name;
+        }
+        foreach ($this->choosableBundles() as $bundle) {
+            $items['b:'.$bundle->id] = 'מארז: '.$bundle->name;
+        }
+
+        return $items;
     }
 
     /**
