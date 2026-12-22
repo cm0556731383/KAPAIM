@@ -505,9 +505,7 @@ class DashboardMetrics
                 ->each(fn (Task $task) => $alerts->push([
                     'key' => 'smove-'.$task->id,
                     'label' => ($task->customer->school?->name ?? '—').': איש קשר לא נמצא ב-Smove',
-                    'subtitle' => Str::limit(collect(explode("\n", (string) $task->description))
-                        ->filter(fn ($line) => str_starts_with($line, '• '))
-                        ->map(fn ($line) => substr($line, strlen('• ')))->implode(', '), 90),
+                    'subtitle' => \App\Console\Commands\LinkSmoveContacts::details($task),
                     'url' => route('customer-detail', $task->customer),
                     'level' => 'warning',
                     'dismissible' => false,

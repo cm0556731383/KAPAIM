@@ -7,6 +7,7 @@ use App\Models\ExternalIntegrationSetting;
 use App\Support\EmailMessage;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -123,6 +124,77 @@ class SmoveClient
             'name' => $name,
             'can_receive' => (bool) ($match['canReceiveEmails'] ?? false),
         ];
+    }
+
+    /**
+     * Smove's unsubscribeReasonType, in the business owner's words, one short
+     * line each (her request) — first of all WHO removed the contact: Smove files a removal made in the account
+     * itself as RemovedManually, and one made from the link in an email under
+     * the reason picked there, DirectRemoval when none was asked. Any other
+     * type just says the contact was removed.
+     */
+    private const UNSUBSCRIBE_REASONS = [
+        'DirectRemoval' => 'הסיר את עצמו מרשימת התפוצה בלי לרשום סיבה',
+        'NoReason' => 'הסיר את עצמו מרשימת התפוצה בלי לרשום סיבה',
+        'Other' => 'הסיר את עצמו מרשימת התפוצה',
+        'DontRememberSigningUp' => 'הסיר את עצמו מרשימת התפוצה: לא זוכר שנרשם',
+        'InformationNotRelevant' => 'הסיר את עצמו מרשימת התפוצה: המידע לא רלוונטי',
+        'TooManyEmails' => 'הסיר את עצמו מרשימת התפוצה: יותר מדי מיילים',
+        'HighFrequencyDelivery' => 'הסיר את עצמו מרשימת התפוצה: יותר מדי מיילים',
+        'CantSeeEmailsDoToTechnicalIssues' => 'הסיר את עצמו מרשימת התפוצה: לא רואה את המיילים',
+        'RemovedManually' => 'הוסר ידנית מתוך חשבון ה-Smove',
+        'ImportToUnsubscribedList' => 'הוסר ידנית מתוך חשבון ה-Smove',
+        'AutoUnsubscribe' => 'הוסר אוטומטית על ידי Smove',
+        'HardBounce' => 'הוסר כי המיילים אליו חזרו',
+        'SoftBounce' => 'הוסר כי המיילים אליו חזרו',
+    ];
+
+    /**
+     * Why an email isn't on the system's Smove list — one short Hebrew line
+     * for the business owner. Reads only. Never throws:
+     * when Smove doesn't answer, the text says the reason couldn't be checked.
+     */
+    public function whyNotOnList(string $email): string
+    {
+        $unknown = 'לא ניתן היה לברר את הסיבה מול Smove';
+
+        try {
+            $this->assertConfigured();
+            $response = $this->http()->get('/Contacts/status/'.rawurlencode(trim($email)), ['by' => 'Email']);
+
+            if ($response->status() === 404) {
+                return 'הכתובת לא קיימת ב-Smove';
+            }
+
+            return match ($response->successful() ? $response->json('status') : null) {
+                'Unsubscribed' => $this->unsubscribedText($email),
+                'Deleted' => 'נמחק ב-Smove',
+                'Active' => 'קיים ב-Smove אבל לא ברשימת התפוצה',
+                default => $unknown,
+            };
+        } catch (\Throwable $e) {
+            report($e);
+
+            return $unknown;
+        }
+    }
+
+    /** When and why the contact unsubscribed, as far as Smove tells. */
+    private function unsubscribedText(string $email): string
+    {
+        $response = $this->http()->get('/Contacts_Unsubscribers', [
+            'q.email.like' => trim($email),
+            'fields' => 'id,email,timestampUnsubscribed,unsubscribeReasonType,unsubscribeReasonComment',
+        ]);
+        $match = $response->successful() ? collect($response->json() ?? [])->first(
+            fn ($c) => is_array($c) && strcasecmp(trim($c['email'] ?? ''), trim($email)) === 0,
+        ) : null;
+
+        $date = filled($match['timestampUnsubscribed'] ?? null) ? ' ('.Carbon::parse($match['timestampUnsubscribed'])->format('d/m/Y').')' : '';
+        $comment = trim((string) ($match['unsubscribeReasonComment'] ?? ''));
+
+        return (self::UNSUBSCRIBE_REASONS[$match['unsubscribeReasonType'] ?? ''] ?? 'הוסר מרשימת התפוצה')
+            .($comment !== '' ? " — \"{$comment}\"" : '').$date;
     }
 
     /**

@@ -540,6 +540,43 @@ class ExternalIntegrationsTest extends TestCase
         $this->assertSame(Task::STATUS_DONE, $task->fresh()->status);
     }
 
+    /** 2026-12-22: the alert says why the contact is missing, by its status in Smove. */
+    public function test_a_contact_missing_from_smove_is_reported_with_the_reason(): void
+    {
+        ExternalIntegrationSetting::create(['system' => 'smove', 'is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);
+        $contact = $this->createCustomer()->contacts()->sole();
+        $status = [];
+        $why = 'TooManyEmails';
+        Http::fake(function ($request) use (&$status, &$why, $contact) {
+            return match (true) {
+                str_contains($request->url(), '/Lists/111/Contacts') => Http::response([], 200),
+                str_contains($request->url(), '/Contacts/status/') => Http::response(...$status),
+                str_contains($request->url(), '/Contacts_Unsubscribers') => Http::response([[
+                    'email' => $contact->email, 'timestampUnsubscribed' => '2026-12-16T08:37:51.617', 'unsubscribeReasonType' => $why,
+                ]], 200),
+                default => Http::response([], 200),
+            };
+        });
+
+        foreach ([
+            [[['status' => 'Unsubscribed'], 200], 'הסיר את עצמו מרשימת התפוצה: יותר מדי מיילים (16/12/2026)'],
+            [[['status' => 'Unsubscribed'], 200], 'הוסר ידנית מתוך חשבון ה-Smove (16/12/2026)', 'RemovedManually'],
+            [[['status' => 'Unsubscribed'], 200], 'הסיר את עצמו מרשימת התפוצה בלי לרשום סיבה', 'DirectRemoval'],
+            [[['status' => 'Unsubscribed'], 200], 'הוסר כי המיילים אליו חזרו', 'HardBounce'],
+            [[['status' => 'Deleted'], 200], 'נמחק ב-Smove'],
+            [[['status' => 'Active'], 200], 'קיים ב-Smove אבל לא ברשימת התפוצה'],
+            [['', 404], 'הכתובת לא קיימת ב-Smove'],
+            [['down', 500], 'לא ניתן היה לברר את הסיבה'],
+        ] as $case) {
+            [$status, $text] = $case;
+            $why = $case[2] ?? $why;
+            $this->artisan('smove:link-contacts')->assertSuccessful();
+
+            $this->assertStringContainsString($text, Task::where('task_type', 'smove_missing')->sole()->description);
+            \Livewire\Livewire::actingAs($this->owner)->test('notifications-bell')->assertSee($contact->email)->assertSee($text);
+        }
+    }
+
     public function test_smove_link_contacts_opens_no_task_when_smove_cant_be_read(): void
     {
         ExternalIntegrationSetting::create(['system' => 'smove', 'is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);

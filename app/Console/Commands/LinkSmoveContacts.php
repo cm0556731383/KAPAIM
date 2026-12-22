@@ -8,6 +8,7 @@ use App\Models\MailingMembership;
 use App\Models\Task;
 use App\Models\User;
 use App\Services\CustomerImport;
+use App\Services\Integrations\SmoveClient;
 use Illuminate\Console\Command;
 
 /**
@@ -24,7 +25,8 @@ use Illuminate\Console\Command;
  * Business owner, 2026-12-03: a contact that should be on the list but isn't
  * found there opens a task to handle it — one per customer (task_type
  * smove_missing, on the home screen), naming its missing contacts, and closed
- * once they're all found. "Should be": a customer's contact with an email,
+ * once they're all found. Beside each, why it's missing
+ * (SmoveClient::whyNotOnList(), 2026-12-22). "Should be": a customer's contact with an email,
  * not accounting-only (those are never sent to Smove), of a customer on a
  * mailing list.
  */
@@ -34,7 +36,7 @@ class LinkSmoveContacts extends Command
 
     protected $description = 'Link contacts to their contact on the Smove list, by email';
 
-    public function handle(CustomerImport $import): int
+    public function handle(CustomerImport $import, SmoveClient $client): int
     {
         $smove = $import->smoveList();
 
@@ -67,7 +69,7 @@ class LinkSmoveContacts extends Command
         });
 
         $missing = $this->missingContacts($smove['members']);
-        $this->keepTasks($missing);
+        $this->keepTasks($missing, $client);
 
         $this->info("Linked {$linked}, unlinked {$unlinked} contact(s). ".$missing->flatten()->count().' contact(s) missing from Smove.');
 
@@ -75,6 +77,15 @@ class LinkSmoveContacts extends Command
     }
 
     public const TASK_TYPE = 'smove_missing';
+
+    /** The missing contacts of a task, each with its reason — the text shown on the bell and the work list. */
+    public static function details(Task $task): string
+    {
+        return collect(explode("\n", (string) $task->description))
+            ->filter(fn ($line) => str_starts_with($line, '• '))
+            ->map(fn ($line) => substr($line, strlen('• ')))
+            ->implode(' · ');
+    }
 
     /** customer id => the contacts that should be on the Smove list but aren't. */
     private function missingContacts(array $members)
@@ -93,7 +104,7 @@ class LinkSmoveContacts extends Command
     }
 
     /** Opens (or refreshes) one task per customer with missing contacts, closes the rest. */
-    private function keepTasks($missing): void
+    private function keepTasks($missing, SmoveClient $client): void
     {
         Task::where('task_type', self::TASK_TYPE)->where('status', Task::STATUS_OPEN)
             ->whereNotIn('customer_id', $missing->keys()->all())
@@ -102,8 +113,7 @@ class LinkSmoveContacts extends Command
         foreach ($missing as $customerId => $contacts) {
             $customer = Customer::with('lead', 'school')->find($customerId);
             $description = "אנשי הקשר האלה לא נמצאו ברשימת התפוצה ב-Smove בבדיקה הלילית:\n"
-                .$contacts->map(fn (Contact $c) => '• '.($c->name ?: 'ללא שם').' — '.$c->email)->implode("\n")
-                ."\n\nכדאי לבדוק ב-Smove: אולי הוסרו מהרשימה או ביקשו להסיר את עצמם, או שהמייל שגוי. אחרי עריכת איש הקשר במערכת הוא יישלח שוב ל-Smove.";
+                .$contacts->map(fn (Contact $c) => '• '.($c->name ?: 'ללא שם').' — '.$c->email.': '.$client->whyNotOnList($c->email))->implode("\n");
 
             $task = Task::where('task_type', self::TASK_TYPE)->where('status', Task::STATUS_OPEN)
                 ->where('customer_id', $customerId)->first();
