@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Services\Integrations\ExternalOperationRunner;
 use App\Services\Integrations\SmoveClient;
+use App\Services\SmoveContactMatch;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -202,6 +203,59 @@ class MailingMembership extends Model
                 'contact_id' => $contact->id,
             ], ['customer_id' => $customer->id, 'contact_id' => $contact->id]);
         }
+    }
+
+    /**
+     * Contacts that reached the customer card from a returning customer's lead
+     * (Lead::joinReturningCustomer(), business owner's request, 2026-12-23):
+     * they join Smove by the same rules as one added on the card — see
+     * SmoveContactMatch. One already on the Smove list is only linked, never
+     * re-joined. When Smove can't be read nobody is joined blindly: the
+     * failure is recorded like any other failed join.
+     *
+     * @param  array<int, int>  $contactIds
+     */
+    public static function syncJoinedContacts(Customer $customer, array $contactIds): void
+    {
+        // Read again: the deal opened from a confirmed quote may have joined them already.
+        $contacts = Contact::whereKey($contactIds)->whereNull('smove_contact_id')->get()
+            ->filter(fn (Contact $contact) => filled($contact->email) && ! $contact->isAccountingOnly())
+            ->keyBy('id');
+
+        if ($contacts->isEmpty()) {
+            return;
+        }
+
+        $result = app(SmoveContactMatch::class)->find(
+            $contacts->map(fn (Contact $contact) => ['name' => (string) $contact->name, 'email' => $contact->email])->all(),
+            $customer->id,
+        );
+
+        if ($result['error']) {
+            foreach ($contacts as $contact) {
+                app(ExternalOperationRunner::class)->run(
+                    'smove',
+                    'mailing_list_join',
+                    'app_action',
+                    fn () => throw new \RuntimeException($result['error']),
+                    ['customer_id' => $customer->id, 'contact_id' => $contact->id, 'description' => "הצטרפות איש הקשר \"{$contact->name}\" לרשימת התפוצה"],
+                );
+            }
+
+            return;
+        }
+
+        [$links, $noPush] = SmoveContactMatch::linksAndNoPush($result['matches']);
+
+        self::withoutPushing($noPush, function () use ($customer, $contacts, $links) {
+            foreach ($contacts as $contact) {
+                if ($link = $links[mb_strtolower(trim((string) $contact->email))] ?? null) {
+                    $contact->update(['smove_contact_id' => $link['id']]);
+                }
+
+                self::syncContact($customer, $contact);
+            }
+        });
     }
 
     /** Every CONTACT row (2026-09-08: all of them, not just the primary; 2026-11-16: minus accounting-only ones, which get accounting mail only) with a real email, shaped for pushToSmove()'s $contact param — tagged with a per-contact externalId so Smove keeps one distinct record per row. */
