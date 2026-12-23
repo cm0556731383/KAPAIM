@@ -72,7 +72,7 @@ class extends Component
                         return;
                     }
 
-                    $primaryContact = $lead->school?->contacts->firstWhere('is_primary', true);
+                    $primaryContact = $this->leadContacts($lead)->firstWhere('is_primary', true);
 
                     $results->push([
                         'type' => 'lead',
@@ -131,13 +131,21 @@ class extends Component
             return true;
         }
 
-        foreach ($lead->school?->contacts ?? [] as $contact) {
+        foreach ($this->leadContacts($lead) as $contact) {
             if ($this->contactMatches($contact, $term, $phoneDigits)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** Lead::cardContacts(), from the already loaded school contacts. */
+    private function leadContacts(Lead $lead): \Illuminate\Support\Collection
+    {
+        return collect($lead->school?->contacts)->filter(fn ($contact) => $lead->returning_customer_id
+            ? $contact->lead_id === $lead->id
+            : in_array($contact->lead_id, [null, $lead->id], true));
     }
 
     private function customerMatches(Customer $customer, string $term, ?string $phoneDigits): bool

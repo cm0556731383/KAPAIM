@@ -144,6 +144,83 @@ class ReturningCustomerLeadTest extends TestCase
         $this->assertSame([LeadInteraction::where('lead_id', $lead->id)->value('id')], $customerCard->instance()->interactions->pluck('id')->all());
     }
 
+    public function test_the_returning_lead_shows_only_its_own_contact_details(): void
+    {
+        $customer = $this->createCustomer();
+        $customer->school->update(['phone' => '03-9999999', 'email' => 'school@example.com', 'city' => 'חיפה', 'address' => 'הרצל 1']);
+        $lead = $this->openReturningLead($customer);
+
+        $assertOwnDetailsOnly = fn (Lead $lead) => Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => $lead])
+            ->assertSee('camp@example.com')->assertSee('052-1234567')
+            ->assertDontSee('רכזת קבועה')->assertDontSee('050-1111111')
+            ->assertDontSee('school@example.com')->assertDontSee('03-9999999')->assertDontSee('הרצל 1');
+
+        $assertOwnDetailsOnly($lead)
+            ->set('contactName', 'שרה רכזת קייטנה')->call('addContact')->assertHasNoErrors()
+            ->assertSee('שרה רכזת קייטנה');
+
+        // The leads list too, and the customer's original lead doesn't pick up the new contact.
+        Livewire::actingAs($this->owner)->test('leads')->assertSee('שרה רכזת קייטנה')->assertDontSee('רכזת קבועה');
+        Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => $customer->lead])
+            ->assertSee('רכזת קבועה')->assertDontSee('שרה רכזת קייטנה');
+
+        $lead->fresh()->convertToCustomer(app(ActivityLogger::class));
+
+        // Joined: the customer has them all, the lead card still only its own.
+        $this->assertEqualsCanonicalizing(['רכזת קבועה', 'שרה רכזת קייטנה', ''], $customer->contacts()->pluck('name')->all());
+        $assertOwnDetailsOnly($lead->fresh())->assertSee('שרה רכזת קייטנה');
+    }
+
+    public function test_the_contact_named_in_the_new_lead_window_is_saved_on_the_lead_and_joins_the_customer(): void
+    {
+        $customer = $this->createCustomer();
+        $lead = $this->openNamedLeadFromWindow($customer, 'שרה רכזת קייטנה', 'camp@example.com', '052-1234567');
+
+        $contact = $lead->cardContacts()->sole();
+        $this->assertSame(['שרה רכזת קייטנה', 'camp@example.com', '052-1234567', null, false],
+            [$contact->name, $contact->email, $contact->phone, $contact->customer_id, $contact->is_primary]);
+
+        $lead->convertToCustomer(app(ActivityLogger::class));
+
+        $this->assertEqualsCanonicalizing(['רכזת קבועה', 'שרה רכזת קייטנה'], $customer->contacts()->pluck('name')->all());
+        $this->assertSame('רכזת קבועה', $customer->contacts()->where('is_primary', true)->sole()->name);
+    }
+
+    public function test_a_contact_the_customer_already_has_is_not_added_twice(): void
+    {
+        $customer = $this->createCustomer();
+        $lead = $this->openNamedLeadFromWindow($customer, 'רכזת קבועה', 'Regular@example.com', '0501111111');
+
+        $this->assertSame([], $lead->newDataForCustomer());
+        $lead->convertToCustomer(app(ActivityLogger::class));
+
+        $this->assertSame(1, $customer->contacts()->count());
+        $this->assertSame(1, $lead->fresh()->cardContacts()->count());
+    }
+
+    public function test_an_ordinary_new_lead_saves_its_contact_name_and_needs_a_school_for_it(): void
+    {
+        $page = Livewire::actingAs($this->owner)->test('leads')
+            ->set('newContactName', 'רחל')->set('newEmail', 'rachel@example.com')->set('newPhone', '052-1234567')
+            ->call('addLead')->assertHasErrors('newSchoolName');
+        $this->assertSame(0, Lead::count());
+
+        $page->set('newSchoolName', 'בית ספר חדש לגמרי')->call('addLead')->assertHasNoErrors()->assertSet('newContactName', '');
+
+        $contact = Lead::sole()->cardContacts()->sole();
+        $this->assertSame(['רחל', 'rachel@example.com', true, null], [$contact->name, $contact->email, $contact->is_primary, $contact->lead_id]);
+    }
+
+    private function openNamedLeadFromWindow(Customer $customer, string $name, string $email, string $phone): Lead
+    {
+        Livewire::actingAs($this->owner)->test('leads')
+            ->set('newContactName', $name)->set('newSchoolName', $customer->school->name)
+            ->set('newEmail', $email)->set('newPhone', $phone)
+            ->call('addLead')->call('confirmReturningCustomer')->assertRedirect();
+
+        return Lead::where('returning_customer_id', $customer->id)->sole();
+    }
+
     public function test_the_customer_card_links_to_the_open_returning_lead(): void
     {
         $customer = $this->createCustomer();
@@ -159,7 +236,7 @@ class ReturningCustomerLeadTest extends TestCase
         $sent = $this->captureSmoveSends();
         $customer = $this->createCustomer();
         $lead = $this->openReturningLead($customer);
-        Contact::create(['school_id' => $lead->school_id, 'name' => 'שרה רכזת קייטנה', 'email' => 'sara.camp@example.com']);
+        Contact::create(['school_id' => $lead->school_id, 'lead_id' => $lead->id, 'name' => 'שרה רכזת קייטנה', 'email' => 'sara.camp@example.com']);
         $program = Program::create(['name' => 'תוכנית קייטנה', 'price' => 800, 'is_premium' => false, 'is_subscription_type' => false, 'is_active' => true]);
         $this->createTemplate('order_form');
         $this->createTemplate('contract');

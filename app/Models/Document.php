@@ -492,9 +492,7 @@ class Document extends Model
 
         // A returning customer's quote is to whoever this inquiry came from
         // (contacts added on the lead card), not the customer's regulars.
-        $contacts = $lead->returning_customer_id
-            ? Contact::where('school_id', $lead->school_id)->whereNull('customer_id')->get()
-            : Contact::where('school_id', $lead->school_id)->get();
+        $contacts = $lead->cardContacts()->get();
 
         if ($lead->returning_customer_id && $contacts->isNotEmpty() && $contacts->where('is_primary', true)->isEmpty()) {
             $contacts->first()->is_primary = true;
@@ -1612,7 +1610,7 @@ class Document extends Model
             // A returning customer's quote goes to whoever this inquiry came
             // from — contacts added on the lead card, else the lead's email —
             // not to the customer's regular contacts.
-            $contacts = Contact::where('school_id', $this->lead->school_id)->whereNull('customer_id')->receivesGeneralMail()
+            $contacts = $this->lead->cardContacts()->receivesGeneralMail()
                 ->orderByDesc('is_primary')->orderBy('id')->get()->filter(fn (Contact $c) => filled($c->email));
 
             if ($contacts->isNotEmpty()) {
@@ -1625,7 +1623,7 @@ class Document extends Model
         }
 
         if ($this->isPendingLeadQuote()) {
-            $contacts = Contact::where('school_id', $this->lead->school_id)->receivesGeneralMail()->orderByDesc('is_primary')->orderBy('id')->get()
+            $contacts = $this->lead->cardContacts()->receivesGeneralMail()->orderByDesc('is_primary')->orderBy('id')->get()
                 ->filter(fn (Contact $c) => filled($c->email));
             $primary = $contacts->where('is_primary', true);
 

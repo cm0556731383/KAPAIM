@@ -21,7 +21,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * שהוסרו לאחרונה" panel, the only callers.
  */
 #[Fillable([
-    'school_id', 'customer_id', 'name', 'role', 'phone', 'phone_secondary',
+    'school_id', 'customer_id', 'lead_id', 'name', 'role', 'phone', 'phone_secondary',
     'email', 'email_secondary', 'is_primary', 'is_accounting_contact', 'smove_contact_id',
 ])]
 class Contact extends Model
@@ -95,6 +95,12 @@ class Contact extends Model
     public function school(): BelongsTo
     {
         return $this->belongsTo(School::class);
+    }
+
+    /** The returning customer's lead this contact was entered on, if any — see Lead::cardContacts(). */
+    public function lead(): BelongsTo
+    {
+        return $this->belongsTo(Lead::class);
     }
 
     public function customer(): BelongsTo

@@ -298,8 +298,8 @@ class extends Component
         $this->schoolAddress = $school?->address ?? '';
         // Falls back to the email/phone entered when the lead was opened, so
         // they're pre-filled here and saved onto the school on first save.
-        $this->schoolPhone = $school?->phone ?: ($this->lead->phone ?? '');
-        $this->schoolEmail = $school?->email ?: ($this->lead->email ?? '');
+        $this->schoolPhone = (string) $this->lead->cardPhone();
+        $this->schoolEmail = (string) $this->lead->cardEmail();
     }
 
     // ----- פרטי בית ספר -----
@@ -562,7 +562,10 @@ class extends Component
 
         $data = $this->validateContact();
 
-        $contact = Contact::create(array_merge($data, ['school_id' => $this->lead->school->id]));
+        $contact = Contact::create(array_merge($data, [
+            'school_id' => $this->lead->school->id,
+            'lead_id' => $this->lead->returning_customer_id ? $this->lead->id : null,
+        ]));
 
         $activityLogger->log('contact.created', "נוסף איש קשר \"{$contact->name}\" לבית ספר \"{$this->lead->school->name}\"", [
             'lead_id' => $this->lead->id, 'school_id' => $this->lead->school->id,
@@ -575,16 +578,9 @@ class extends Component
         $this->notifySuccess("איש קשר \"{$contact->name}\" נוסף בהצלחה.");
     }
 
-    /** Contacts this card may change — on a returning lead, only the ones added here (the rest are the customer card's). */
-    private function editableContacts()
-    {
-        return Contact::where('school_id', $this->lead->school_id)
-            ->when($this->lead->returning_customer_id, fn ($q) => $q->whereNull('customer_id'));
-    }
-
     public function editContact(int $id): void
     {
-        $contact = $this->editableContacts()->findOrFail($id);
+        $contact = $this->lead->cardContacts()->findOrFail($id);
         $this->editingContactId = $id;
         $this->contactName = $contact->name;
         $this->contactRole = (string) $contact->role;
@@ -598,7 +594,7 @@ class extends Component
 
     public function updateContact(ActivityLogger $activityLogger): void
     {
-        $contact = $this->editableContacts()->findOrFail($this->editingContactId);
+        $contact = $this->lead->cardContacts()->findOrFail($this->editingContactId);
         $data = $this->validateContact();
 
         $contact->update($data);
@@ -622,7 +618,7 @@ class extends Component
      */
     public function removeContact(int $id, ActivityLogger $activityLogger): void
     {
-        $contact = $this->editableContacts()->findOrFail($id);
+        $contact = $this->lead->cardContacts()->findOrFail($id);
         $name = $contact->name;
         $schoolId = $contact->school_id;
         $contact->delete();
@@ -647,8 +643,7 @@ class extends Component
      */
     public function restoreContact(int $id, ActivityLogger $activityLogger): void
     {
-        $contact = Contact::onlyTrashed()->where('school_id', $this->lead->school_id)
-            ->when($this->lead->returning_customer_id, fn ($q) => $q->whereNull('customer_id'))->findOrFail($id);
+        $contact = $this->lead->cardContacts()->onlyTrashed()->findOrFail($id);
         $contact->restore($activityLogger);
 
         unset($this->contacts);
@@ -935,7 +930,7 @@ class extends Component
     #[Computed]
     public function contacts()
     {
-        return $this->lead->school?->contacts()->orderByDesc('is_primary')->orderBy('name')->get() ?? collect();
+        return $this->lead->school ? $this->lead->cardContacts()->orderByDesc('is_primary')->orderBy('name')->get() : collect();
     }
 
     #[Computed]
@@ -968,8 +963,7 @@ class extends Component
             return collect();
         }
 
-        return Contact::onlyTrashed()
-            ->where('school_id', $this->lead->school_id)
+        return $this->lead->cardContacts()->onlyTrashed()
             ->where('deleted_at', '>=', now()->subDays(30))
             ->orderByDesc('deleted_at')
             ->get();
@@ -1136,22 +1130,26 @@ class extends Component
                             <label>שם המוסד</label>
                             <div class="field-box">{{ $lead->school?->name ?? '— טרם הוזן —' }}</div>
                         </div>
-                        <div>
-                            <label>עיר</label>
-                            <div class="field-box">{{ $lead->school?->city ?? '—' }}</div>
-                        </div>
+                        @unless ($lead->returning_customer_id)
+                            <div>
+                                <label>עיר</label>
+                                <div class="field-box">{{ $lead->school?->city ?? '—' }}</div>
+                            </div>
+                        @endunless
                         <div>
                             <label>טלפון</label>
-                            <div class="field-box ltr-num">{{ $lead->school?->phone ?: ($lead->phone ?: '—') }}</div>
+                            <div class="field-box ltr-num">{{ $lead->cardPhone() ?: '—' }}</div>
                         </div>
                         <div>
                             <label>דוא"ל</label>
-                            <div class="field-box ltr-num">{{ $lead->school?->email ?: ($lead->email ?: '—') }}</div>
+                            <div class="field-box ltr-num">{{ $lead->cardEmail() ?: '—' }}</div>
                         </div>
-                        <div>
-                            <label>כתובת</label>
-                            <div class="field-box">{{ $lead->school?->address ?? '—' }}</div>
-                        </div>
+                        @unless ($lead->returning_customer_id)
+                            <div>
+                                <label>כתובת</label>
+                                <div class="field-box">{{ $lead->school?->address ?? '—' }}</div>
+                            </div>
+                        @endunless
                     </div>
                 @endif
             </div>
@@ -1401,11 +1399,7 @@ class extends Component
                                 <div class="actions">
                                     @if ($contact->is_primary)<span class="badge badge-primary">ראשי</span>@endif
                                     @if ($contact->is_accounting_contact)<span class="badge badge-neutral">חשבונאי</span>@endif
-                                    @if ($lead->returning_customer_id && $contact->customer_id)
-                                        <span class="badge badge-neutral">מכרטיס הלקוחה</span>
-                                    @else
-                                        <button type="button" class="btn btn-ghost btn-sm" wire:click="editContact({{ $contact->id }})">עריכה</button>
-                                    @endif
+                                    <button type="button" class="btn btn-ghost btn-sm" wire:click="editContact({{ $contact->id }})">עריכה</button>
                                 </div>
                             </div>
                         </div>

@@ -31,6 +31,7 @@ class extends Component
     // ===== ליד חדש (יצירה מהירה — FR-1.2: מייל+טלפון בלבד חובה) =====
     public string $newSchoolName = '';
     public string $newSchoolPhone = '';
+    public string $newContactName = '';
     public string $newEmail = '';
     public string $newPhone = '';
     public string $newSourceId = '';
@@ -82,11 +83,15 @@ class extends Component
         $data = $this->validate([
             'newEmail' => ['required', 'email', 'max:255'],
             'newPhone' => ['required', 'string', 'max:50', new \App\Rules\Phone],
-            'newSchoolName' => ['nullable', 'string', 'max:255'],
+            'newContactName' => ['nullable', 'string', 'max:255'],
+            // A contact belongs to a school, as on the lead card.
+            'newSchoolName' => ['nullable', 'required_with:newContactName', 'string', 'max:255'],
             'newSchoolPhone' => ['nullable', 'string', 'max:50', new \App\Rules\Phone],
             'newSourceId' => ['nullable', 'exists:lead_sources,id'],
             'newNotes' => ['nullable', 'string'],
-        ], [], [
+        ], [
+            'newSchoolName.required_with' => 'כדי לשמור שם איש קשר יש למלא גם שם בית ספר.',
+        ], [
             'newEmail' => 'דוא"ל',
             'newPhone' => 'טלפון',
             'newSchoolName' => 'שם בית הספר',
@@ -120,9 +125,10 @@ class extends Component
                     'notes' => $data['newNotes'] ?: null,
                 ], $activityLogger);
 
+                $this->addNewLeadContact($lead, $activityLogger);
                 $lead->joinPrimaryMailingList();
 
-                $this->reset(['newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
+                $this->reset(['newContactName', 'newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
                 $this->dispatch('close-modals');
                 $this->redirect(route('lead-detail', $lead), navigate: false);
 
@@ -176,6 +182,8 @@ class extends Component
 
         $school?->fillContactDetailsIfBlank($lead->email, $lead->phone);
 
+        $this->addNewLeadContact($lead, $activityLogger);
+
         // FR-1.17 — stub, see Lead::joinPrimaryMailingList() (stage 10).
         $lead->joinPrimaryMailingList();
 
@@ -184,11 +192,40 @@ class extends Component
             'school_id' => $school?->id,
         ]);
 
-        $this->reset(['newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
+        $this->reset(['newContactName', 'newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
         unset($this->leads);
 
         $this->dispatch('close-modals');
         $this->notifySuccess('ליד חדש נוצר בהצלחה.');
+    }
+
+    /**
+     * The contact named in the new-lead window, with the lead's email/phone.
+     * On a returning customer's lead it isn't flagged primary, so joining the
+     * customer card doesn't add a second primary contact there.
+     */
+    private function addNewLeadContact(Lead $lead, ActivityLogger $activityLogger): void
+    {
+        $name = trim($this->newContactName);
+
+        if ($name === '' || ! $lead->school_id) {
+            return;
+        }
+
+        $returning = $lead->returning_customer_id !== null;
+
+        \App\Models\Contact::create([
+            'school_id' => $lead->school_id,
+            'lead_id' => $returning ? $lead->id : null,
+            'name' => $name,
+            'email' => $lead->email,
+            'phone' => $lead->phone,
+            'is_primary' => ! $returning,
+        ]);
+
+        $activityLogger->log('contact.created', "נוסף איש קשר \"{$name}\" לבית ספר \"{$lead->school?->name}\"", [
+            'lead_id' => $lead->id, 'school_id' => $lead->school_id,
+        ]);
     }
 
     /** The user confirmed: a purchase of a new program by the existing customer. */
@@ -211,7 +248,7 @@ class extends Component
             $this->notifyInfo('הפנייה נרשמה בכרטיס הלקוחה ולא נפתח ליד.');
         }
 
-        $this->reset(['newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
+        $this->reset(['newContactName', 'newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
     }
 
     #[Computed]
@@ -314,6 +351,11 @@ class extends Component
         </div>
         <x-modal trigger-label="+ ליד חדש" title="ליד חדש">
             <form wire:submit="addLead" class="form-grid">
+                <div class="full">
+                    <label for="newContactName">שם איש קשר (אופציונלי)</label>
+                    <input type="text" id="newContactName" wire:model="newContactName">
+                    @error('newContactName') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                </div>
                 <div>
                     <label for="newEmail">דוא"ל</label>
                     <input type="text" id="newEmail" wire:model="newEmail" class="ltr-num" dir="ltr" placeholder="contact@example.com">
@@ -407,7 +449,7 @@ class extends Component
             <tbody>
                 @forelse ($this->leads as $lead)
                     @php
-                        $primaryContact = $lead->school?->contacts()->where('is_primary', true)->first();
+                        $primaryContact = $lead->school ? $lead->cardContacts()->orderByDesc('is_primary')->orderBy('id')->when(! $lead->returning_customer_id, fn ($q) => $q->where('is_primary', true))->first() : null;
                         $nextFollowUp = $lead->followUps->whereNotNull('next_at')->sortBy('next_at')->first();
                     @endphp
                     <tr class="row-link {{ $lead->isInterestedInSubscription() ? 'is-subscription' : '' }}" @if ($lead->isInterestedInSubscription()) title="מתעניינים במנוי" @endif onclick="window.location='{{ route('lead-detail', $lead) }}'">

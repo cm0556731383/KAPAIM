@@ -6,6 +6,8 @@ use App\Services\ActivityLogger;
 use App\Services\Integrations\ExternalOperationRunner;
 use App\Services\Integrations\SmoveClient;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -145,6 +147,34 @@ class Lead extends Model
         return $this->returning_customer_id !== null && $this->converted_at === null;
     }
 
+    /**
+     * The contacts of this lead's card. A returning customer's lead has only
+     * the ones entered on it — nothing comes from the customer card (business
+     * owner's call, 2026-12-23). Any other lead has its school's, without
+     * those another (returning) lead of the school gathered.
+     */
+    public function cardContacts(): Builder
+    {
+        if ($this->returning_customer_id) {
+            return Contact::query()->where('lead_id', $this->id);
+        }
+
+        return Contact::query()->where('school_id', $this->school_id)
+            ->where(fn ($q) => $q->whereNull('lead_id')->orWhere('lead_id', $this->id));
+    }
+
+    /** The phone the card shows — a returning lead's own, never the customer's. */
+    public function cardPhone(): ?string
+    {
+        return $this->returning_customer_id ? $this->phone : ($this->school?->phone ?: $this->phone);
+    }
+
+    /** The email the card shows — see cardPhone(). */
+    public function cardEmail(): ?string
+    {
+        return $this->returning_customer_id ? $this->email : ($this->school?->email ?: $this->email);
+    }
+
     /** The customer this lead became — its own conversion, or the existing customer a returning lead joined. */
     public function convertedCustomer(): ?Customer
     {
@@ -207,7 +237,7 @@ class Lead extends Model
         }
 
         $customerContacts = Contact::where('customer_id', $this->returning_customer_id)->get();
-        $newContacts = Contact::where('school_id', $this->school_id)->whereNull('customer_id')->get();
+        $newContacts = $this->contactsNewToCustomer($customerContacts);
         $known = $customerContacts->concat($newContacts);
         $lines = [];
 
@@ -226,6 +256,24 @@ class Lead extends Model
         }
 
         return $lines;
+    }
+
+    /**
+     * This returning lead's contacts that the customer card doesn't have yet.
+     * One with the same name as a customer contact, and no email/phone that
+     * contact lacks, is the same person: it isn't added a second time.
+     */
+    private function contactsNewToCustomer(Collection $customerContacts): Collection
+    {
+        $emails = fn (Contact $c) => array_filter([mb_strtolower(trim((string) $c->email)), mb_strtolower(trim((string) $c->email_secondary))]);
+        $phones = fn (Contact $c) => array_filter([self::normalizePhone($c->phone), self::normalizePhone($c->phone_secondary)]);
+
+        return $this->cardContacts()->whereNull('customer_id')->get()
+            ->reject(fn (Contact $new) => ($emails($new) || $phones($new)) && $customerContacts->contains(
+                fn (Contact $c) => self::normalizeName((string) $c->name) === self::normalizeName((string) $new->name)
+                    && ! array_diff($emails($new), $emails($c))
+                    && ! array_diff($phones($new), $phones($c))
+            ))->values();
     }
 
     public static function trafficLightColorForStatusName(?string $statusName): string
@@ -478,7 +526,7 @@ class Lead extends Model
         }
 
         $added = $this->newDataForCustomer();
-        $newContacts = Contact::where('school_id', $this->school_id)->whereNull('customer_id')->get();
+        $newContacts = $this->contactsNewToCustomer(Contact::where('customer_id', $customer->id)->get());
         $newContacts->each(fn (Contact $contact) => $contact->update(['customer_id' => $customer->id]));
 
         if (collect($added)->contains(fn (string $line) => ! str_starts_with($line, 'איש קשר'))) {
@@ -488,6 +536,7 @@ class Lead extends Model
             Contact::create([
                 'school_id' => $this->school_id,
                 'customer_id' => $customer->id,
+                'lead_id' => $this->id,
                 'name' => '',
                 'email' => $email,
                 'phone' => $phone,
