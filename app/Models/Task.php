@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
- * Personal reminder, optionally tied to a lead (FR-1.12); shown on the home
+ * Personal reminder, on a lead (FR-1.12) or a customer; shown on the home
  * screen until completed. `customer_id`/`deal_id` exist now per docs/erd.md
  * for future stages to use later. Cancelling a task is a logical delete
  * (deleted_at) — never a real one — same convention as Contact (build-plan 04).

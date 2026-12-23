@@ -241,31 +241,36 @@ class DashboardSummary
 
     /**
      * Personal reminder TASK rows (task_type='reminder', build-plan 04's
-     * FR-1.12) — always this user's own, and gated on the same leads
-     * permission that lead-detail (where they're created) itself requires.
+     * FR-1.12) — always this user's own, and gated on the permission of the
+     * card they're on: a lead's (leads.view) or a customer's (customers.view).
      */
     private function personalTaskItems(User $user): Collection
     {
-        if (! $this->canSeeAnyLeads($user)) {
-            return collect();
-        }
+        $canSeeLeads = $this->canSeeAnyLeads($user);
+        $canSeeCustomers = $user->hasPermission('customers', 'view');
 
         return Task::where('task_type', 'reminder')
+            ->when(! $canSeeLeads, fn (Builder $q) => $q->whereNotNull('customer_id'))
+            ->when(! $canSeeCustomers, fn (Builder $q) => $q->whereNull('customer_id'))
             ->where('status', \App\Models\Task::STATUS_OPEN)
             ->where('user_id', $user->id)
             ->whereNotNull('due_at')
             ->where('due_at', '<=', Carbon::tomorrow()->endOfDay())
-            ->with('lead.school')
+            ->with(['lead.school', 'customer.school'])
             ->get()
-            ->map(function (Task $task) {
+            ->map(function (Task $task) use ($user) {
                 $badge = $this->badgeForDate($task->due_at);
 
                 return [
                     'label' => 'תזכורת אישית — '.$task->title,
-                    'subtitle' => $task->lead ? 'ליד · '.($task->lead->school?->name ?? $user->name) : $user->name,
+                    'subtitle' => match (true) {
+                        $task->customer !== null => 'לקוחה · '.($task->customer->school?->name ?? $user->name),
+                        $task->lead !== null => 'ליד · '.($task->lead->school?->name ?? $user->name),
+                        default => $user->name,
+                    },
                     'badge' => $badge['badge'],
                     'badgeClass' => $badge['badgeClass'],
-                    'url' => $task->lead ? route('lead-detail', $task->lead) : route('leads'),
+                    'url' => $task->customer ? route('customer-detail', $task->customer) : ($task->lead ? route('lead-detail', $task->lead) : route('leads')),
                 ];
             })
             ->values();

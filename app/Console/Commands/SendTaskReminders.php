@@ -16,8 +16,9 @@ use Illuminate\Support\Collection;
  * The morning email of reminders (business owner's request, 2026-10-22),
  * registered in routes/console.php via Schedule::command(...)->dailyAt('08:00').
  * One email per user, listing all of that user's reminders for the day:
- *  - a personal reminder on a lead (task_type = 'reminder') whose due date
- *    is today — to the user who created it;
+ *  - a personal reminder on a lead or a customer (task_type = 'reminder')
+ *    whose due date is today — to the user it's assigned to (on a lead, the
+ *    one who created it);
  *  - a collection task (task_type = 'collection', opened/renewed by
  *    ProcessCollectionTasks at midnight) — on the morning it opens, to the
  *    user it's assigned to (the lead's assigned user).
@@ -53,7 +54,7 @@ class SendTaskReminders extends Command
                     ->whereDate('due_at', '>=', today()->isSunday() ? today()->subDays(2) : today())
                     ->whereDate('due_at', '<=', today()))
                 ->orWhere('task_type', ProcessCollectionTasks::TASK_TYPE))
-            ->with(['user.role', 'lead.school', 'deal.customer.school'])
+            ->with(['user.role', 'lead.school', 'customer.school', 'deal.customer.school'])
             ->orderBy('id')
             ->get();
 
@@ -98,9 +99,11 @@ class SendTaskReminders extends Command
             ]
             : [
                 'title' => $task->title,
-                'subtitle' => 'תזכורת בליד · '.($task->lead?->school?->name ?? '—'),
+                'subtitle' => $task->customer
+                    ? 'תזכורת בלקוחה · '.($task->customer->school?->name ?? '—')
+                    : 'תזכורת בליד · '.($task->lead?->school?->name ?? '—'),
                 'description' => $task->description,
-                'url' => $task->lead ? route('lead-detail', $task->lead) : route('leads'),
+                'url' => $task->customer ? route('customer-detail', $task->customer) : ($task->lead ? route('lead-detail', $task->lead) : route('leads')),
             ])->values()->all();
 
         $rendered = EmailTemplate::forType(EmailTemplate::TASK_REMINDERS)->render([

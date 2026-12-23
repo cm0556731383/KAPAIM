@@ -18,6 +18,8 @@ use App\Models\Program;
 use App\Support\DealLines;
 use App\Models\Subscription;
 use App\Models\Task;
+use App\Models\User;
+use Illuminate\Validation\Rule;
 use App\Services\ActivityLogger;
 use App\Services\SmoveContactMatch;
 use App\Services\Integrations\ExternalOperationRunner;
@@ -114,6 +116,13 @@ class extends Component
 
     /** Names of the other customers sharing the contact being edited, while its save awaits approval. */
     public array $contactSharedWith = [];
+
+    // ===== תזכורות אישיות =====
+    public ?int $editingReminderId = null;
+    public string $reminderTitle = '';
+    public string $reminderDescription = '';
+    public string $reminderUserId = '';
+    public string $reminderDueAt = '';
 
     /** Business-rule error (FR-7.25) — FR-2.9 "לא ניתן להסיר את הראשי האחרון". */
     public ?string $contactError = null;
@@ -317,6 +326,7 @@ class extends Component
     public function mount(Customer $customer): void
     {
         abort_unless(auth()->user()->can('customers.view'), 403);
+        $this->reminderUserId = (string) auth()->id();
 
         $this->customer = $customer->load(['school', 'lead', 'status']);
         $this->syncSchoolFields();
@@ -954,6 +964,120 @@ class extends Component
         unset($this->recentlyRemovedTasks);
 
         $this->notifySuccess("המשימה \"{$task->title}\" שוחזרה.");
+    }
+
+    // ----- תזכורות אישיות (TASK) -----
+
+    /**
+     * Business owner's request, 2026-12-23: a personal reminder on the
+     * customer card, as on the lead card, but handed to any user who may open
+     * the card. It shows on that user's dashboard (DashboardSummary) and in
+     * her morning email (SendTaskReminders).
+     */
+    public function saveReminder(ActivityLogger $activityLogger): void
+    {
+        $data = $this->validate([
+            'reminderTitle' => ['required', 'string', 'max:255'],
+            'reminderDescription' => ['nullable', 'string'],
+            'reminderUserId' => ['required', Rule::in($this->reminderUsers->pluck('id')->all())],
+            'reminderDueAt' => ['required', 'date'],
+        ], [], ['reminderTitle' => 'כותרת', 'reminderUserId' => 'לטיפול', 'reminderDueAt' => 'תאריך יעד']);
+
+        $values = [
+            'user_id' => (int) $data['reminderUserId'],
+            'title' => $data['reminderTitle'],
+            'description' => $data['reminderDescription'] ?: null,
+            'due_at' => $data['reminderDueAt'],
+        ];
+
+        if ($this->editingReminderId) {
+            $task = $this->findReminder($this->editingReminderId)->fill($values);
+
+            // A new date or user: the morning email goes out again.
+            if ($task->isDirty(['user_id', 'due_at'])) {
+                $task->reminder_sent_at = null;
+            }
+
+            $task->save();
+        } else {
+            $task = Task::create($values + [
+                'customer_id' => $this->customer->id,
+                'task_type' => 'reminder',
+                'status' => Task::STATUS_OPEN,
+            ]);
+        }
+
+        $userName = $this->reminderUsers->firstWhere('id', $task->user_id)->name;
+        $activityLogger->log(
+            $this->editingReminderId ? 'task.updated' : 'task.created',
+            ($this->editingReminderId ? 'עודכנה' : 'נוצרה')." תזכורת \"{$task->title}\" לטיפול {$userName}",
+            ['customer_id' => $this->customer->id, 'task_id' => $task->id],
+        );
+
+        $this->resetReminderForm();
+        unset($this->reminders);
+        $this->dispatch('close-modals');
+        $this->notifySuccess('התזכורת נשמרה.');
+    }
+
+    public function editReminder(int $id): void
+    {
+        $task = $this->findReminder($id);
+        $this->editingReminderId = $task->id;
+        $this->reminderTitle = $task->title;
+        $this->reminderDescription = (string) $task->description;
+        $this->reminderUserId = (string) $task->user_id;
+        $this->reminderDueAt = (string) $task->due_at?->format('Y-m-d');
+        $this->resetErrorBag();
+    }
+
+    public function resetReminderForm(): void
+    {
+        $this->reset(['editingReminderId', 'reminderTitle', 'reminderDescription', 'reminderDueAt']);
+        $this->reminderUserId = (string) auth()->id();
+        $this->resetErrorBag();
+    }
+
+    public function completeReminder(int $id, ActivityLogger $activityLogger): void
+    {
+        $task = $this->findReminder($id);
+        $task->markDone();
+        $activityLogger->log('task.completed', "הושלמה תזכורת \"{$task->title}\"", ['customer_id' => $this->customer->id, 'task_id' => $task->id]);
+
+        unset($this->reminders);
+    }
+
+    /** A logical delete (deleted_at), logged — as on the lead card. */
+    public function cancelReminder(int $id, ActivityLogger $activityLogger): void
+    {
+        $task = $this->findReminder($id);
+        $task->delete();
+        $activityLogger->log('task.cancelled', "בוטלה תזכורת \"{$task->title}\" (מחיקה לוגית)", ['customer_id' => $this->customer->id, 'task_id' => $task->id]);
+
+        unset($this->reminders, $this->recentlyRemovedTasks);
+    }
+
+    /** Only this customer's personal reminders — never her system tasks (collection, Smove...). */
+    private function findReminder(int $id): Task
+    {
+        return Task::where('customer_id', $this->customer->id)->where('task_type', 'reminder')->findOrFail($id);
+    }
+
+    /** Open ones first, by due date. */
+    #[Computed]
+    public function reminders()
+    {
+        return Task::where('customer_id', $this->customer->id)->where('task_type', 'reminder')
+            ->with('user')->orderBy('due_at')->orderBy('id')->get()
+            ->sortBy(fn (Task $task) => $task->isDone())->values();
+    }
+
+    /** Active users who may open the customer card. */
+    #[Computed]
+    public function reminderUsers()
+    {
+        return User::where('is_active', true)->with('role')->orderBy('name')->get()
+            ->filter(fn (User $user) => $user->hasPermission('customers', 'view'))->values();
     }
 
     // ----- עסקאות (DEAL) -----
@@ -1936,6 +2060,77 @@ class extends Component
                             </div>
                         </div>
                     @endif
+                </div>
+
+                {{-- ===== תזכורות אישיות ===== --}}
+                <div class="card" style="margin-bottom:var(--sp-lg)">
+                    <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:var(--sp-sm)">
+                        <h3 style="margin:0">תזכורות אישיות</h3>
+                        @if (! $editingReminderId)
+                            <x-modal name="new-reminder" trigger-label="+ הוספת תזכורת" trigger-class="btn btn-secondary btn-sm" title="תזכורת אישית חדשה">
+                                <form wire:submit="saveReminder" class="form-grid">
+                                    <div class="full"><label for="reminderTitle">כותרת</label><input type="text" id="reminderTitle" wire:model="reminderTitle">@error('reminderTitle') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                                    <div class="full"><label for="reminderDescription">תיאור</label><textarea id="reminderDescription" wire:model="reminderDescription" rows="2"></textarea></div>
+                                    <div>
+                                        <label for="reminderUserId">לטיפול</label>
+                                        <select id="reminderUserId" wire:model="reminderUserId">
+                                            <option value="">בחירת משתמשת</option>
+                                            @foreach ($this->reminderUsers as $user)
+                                                <option value="{{ $user->id }}">{{ $user->name }}</option>
+                                            @endforeach
+                                        </select>
+                                        @error('reminderUserId') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                                    </div>
+                                    <div><label for="reminderDueAt">תאריך יעד</label><input type="date" id="reminderDueAt" wire:model="reminderDueAt">@error('reminderDueAt') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                                    <div class="full"><button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="saveReminder">+ הוספת תזכורת</button></div>
+                                </form>
+                            </x-modal>
+                        @endif
+                    </div>
+                    @forelse ($this->reminders as $task)
+                        @if ($editingReminderId === $task->id)
+                            <form wire:submit="saveReminder" class="form-grid list-item" style="display:grid" wire:key="reminder-edit-{{ $task->id }}">
+                                <div class="full"><label for="editReminderTitle">כותרת</label><input type="text" id="editReminderTitle" wire:model="reminderTitle">@error('reminderTitle') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                                <div class="full"><label for="editReminderDescription">תיאור</label><textarea id="editReminderDescription" wire:model="reminderDescription" rows="2"></textarea></div>
+                                <div>
+                                    <label for="editReminderUserId">לטיפול</label>
+                                    <select id="editReminderUserId" wire:model="reminderUserId">
+                                        <option value="">בחירת משתמשת</option>
+                                        @foreach ($this->reminderUsers as $user)
+                                            <option value="{{ $user->id }}">{{ $user->name }}</option>
+                                        @endforeach
+                                    </select>
+                                    @error('reminderUserId') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                                </div>
+                                <div><label for="editReminderDueAt">תאריך יעד</label><input type="date" id="editReminderDueAt" wire:model="reminderDueAt">@error('reminderDueAt') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror</div>
+                                <div class="full" style="display:flex; gap:var(--sp-sm)">
+                                    <button type="submit" class="btn btn-primary btn-sm">שמירה</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" wire:click="resetReminderForm">ביטול</button>
+                                </div>
+                            </form>
+                            @continue
+                        @endif
+                        <div class="list-item" wire:key="reminder-{{ $task->id }}">
+                            <div>
+                                <div style="font-weight:600; {{ $task->isDone() ? 'text-decoration:line-through; color:var(--color-text-secondary)' : '' }}">{{ $task->title }}</div>
+                                @if ($task->description)
+                                    <div style="font-size:var(--fs-small); white-space:pre-wrap">{{ $task->description }}</div>
+                                @endif
+                                <div class="who">לטיפול: {{ $task->user?->name ?? '—' }} · <span class="ltr-num">{{ $task->due_at?->format('d/m/Y') }}</span></div>
+                            </div>
+                            @if (! $task->isDone())
+                                <div style="display:flex; gap:6px">
+                                    <button type="button" class="btn btn-ghost btn-sm" wire:click="completeReminder({{ $task->id }})">הושלם</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" wire:click="editReminder({{ $task->id }})">עריכה</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" style="color:var(--color-error)" wire:click="cancelReminder({{ $task->id }})" wire:confirm="לבטל את התזכורת?">ביטול</button>
+                                </div>
+                            @else
+                                <span class="badge badge-success">הושלם</span>
+                            @endif
+                        </div>
+                    @empty
+                        <p class="text-text-secondary" style="font-size:var(--fs-small)">אין תזכורות פתוחות.</p>
+                    @endforelse
                 </div>
             </div>
 

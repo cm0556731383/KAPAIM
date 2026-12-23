@@ -593,13 +593,18 @@ class DashboardMetrics
                 return ['title' => $titles[$field] ?? $titles['all'], 'rows' => $rows, 'pageUrl' => route('collections'), 'pageLabel' => 'לדף הגבייה', 'total' => (float) $rows->sum('amount')];
 
             case 'tasks_overdue':
-                $rows = $this->overdueTasksQuery($user)->with(['deal.customer.school', 'deal.items', 'lead.school'])->orderBy('due_at')->get()
+                $rows = $this->overdueTasksQuery($user)->with(['deal.customer.school', 'deal.items', 'customer.school', 'lead.school'])->orderBy('due_at')->get()
                     ->map(fn (Task $t) => [
-                        'label' => $t->deal?->customer?->school?->name ?? $t->lead?->school?->name ?? $t->title,
+                        'label' => $t->deal?->customer?->school?->name ?? $t->customer?->school?->name ?? $t->lead?->school?->name ?? $t->title,
                         'sub' => (DealTasks::TITLES[$t->task_type] ?? $t->title).($t->deal ? ' · '.$t->deal->itemsLabel() : ''),
                         'amount' => null,
                         'date' => $t->due_at,
-                        'url' => $t->deal ? route('deal-detail', $t->deal) : ($t->lead ? route('lead-detail', $t->lead) : route('leads')),
+                        'url' => match (true) {
+                            $t->deal !== null => route('deal-detail', $t->deal),
+                            $t->customer !== null => route('customer-detail', $t->customer),
+                            $t->lead !== null => route('lead-detail', $t->lead),
+                            default => route('leads'),
+                        },
                         'badge' => 'באיחור',
                         'badgeClass' => 'badge-error',
                     ]);
