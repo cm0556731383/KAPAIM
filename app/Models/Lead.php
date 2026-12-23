@@ -38,7 +38,7 @@ use RuntimeException;
  */
 #[Fillable([
     'school_id', 'returning_customer_id', 'assigned_user_id', 'lead_source_id', 'status_id',
-    'email', 'phone', 'sub_status', 'notes', 'converted_at',
+    'email', 'phone', 'sub_status', 'notes', 'requested_programs_text', 'converted_at',
 ])]
 class Lead extends Model
 {

@@ -439,6 +439,22 @@ class LeadsManagementTest extends TestCase
         $this->assertFalse($lead->fresh()->interestedPrograms->contains($program->id));
     }
 
+    public function test_free_text_of_requested_programs_is_saved_on_the_lead_and_shown_in_the_list(): void
+    {
+        $lead = $this->createLead();
+
+        Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => $lead])
+            ->set('requestedProgramsText', ' סדנה מיוחדת לחנוכה ')->call('saveRequestedProgramsText')->assertHasNoErrors();
+
+        $this->assertSame('סדנה מיוחדת לחנוכה', $lead->fresh()->requested_programs_text);
+        Livewire::actingAs($this->owner)->test('leads')->assertSee('סדנה מיוחדת לחנוכה');
+
+        Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => $lead->fresh()])
+            ->assertSet('requestedProgramsText', 'סדנה מיוחדת לחנוכה')
+            ->set('requestedProgramsText', '')->call('saveRequestedProgramsText');
+        $this->assertNull($lead->fresh()->requested_programs_text);
+    }
+
     public function test_owner_can_attach_and_remove_a_bundle_of_interest(): void
     {
         $lead = $this->createLead();

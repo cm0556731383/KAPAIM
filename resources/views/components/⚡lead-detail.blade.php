@@ -63,6 +63,9 @@ class extends Component
     /** "program:{id}" or "bundle:{id}" — one picker for both, same encoding as the customer card's new-deal form. */
     public string $itemToAttach = '';
 
+    /** Free text beside the list, for what isn't in the catalog. */
+    public string $requestedProgramsText = '';
+
     // ===== הצעת מחיר — נשלחת מהליד, לפני ההמרה (בעלת העסק, 2026-10-27) =====
     /** "program:{id}" or "bundle:{id}", same encoding as itemToAttach. */
     /** The add-item picker of the quote window. */
@@ -132,6 +135,7 @@ class extends Component
         $this->syncSchoolFields();
         $this->leadSourceId = (string) ($lead->lead_source_id ?? '');
         $this->leadNotes = (string) $lead->notes;
+        $this->requestedProgramsText = (string) $lead->requested_programs_text;
         $this->selectedStatusId = (string) $lead->status_id;
         $this->selectedSubStatus = (string) $lead->sub_status;
         $this->assignedUserId = (string) ($lead->assigned_user_id ?? '');
@@ -528,6 +532,20 @@ class extends Component
     public function quoteAlreadyPurchased(): array
     {
         return $this->alreadyPurchasedFor($this->quoteLines);
+    }
+
+    public function saveRequestedProgramsText(ActivityLogger $activityLogger): void
+    {
+        $data = $this->validate(['requestedProgramsText' => ['nullable', 'string', 'max:5000']], [], ['requestedProgramsText' => 'מלל חופשי']);
+
+        $this->lead->update(['requested_programs_text' => trim((string) $data['requestedProgramsText']) ?: null]);
+        $this->requestedProgramsText = (string) $this->lead->requested_programs_text;
+
+        if ($this->lead->wasChanged('requested_programs_text')) {
+            $activityLogger->log('lead.updated', "עודכן המלל החופשי של התוכניות המבוקשות בליד #{$this->lead->id}", ['lead_id' => $this->lead->id]);
+        }
+
+        $this->notifySuccess('המלל נשמר.');
     }
 
     public function removeProgram(int $programId, ActivityLogger $activityLogger): void
@@ -1229,6 +1247,14 @@ class extends Component
                     <button type="submit" class="btn btn-secondary">הוספה</button>
                 </form>
                 @error('itemToAttach') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                <form wire:submit="saveRequestedProgramsText" class="form-grid" style="margin-top:var(--sp-md)">
+                    <div class="full">
+                        <label for="requestedProgramsText">מלל חופשי</label>
+                        <textarea id="requestedProgramsText" wire:model="requestedProgramsText" rows="3"></textarea>
+                        @error('requestedProgramsText') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
+                    </div>
+                    <div class="full"><button type="submit" class="btn btn-secondary">שמירת המלל</button></div>
+                </form>
             </div>
 
             {{-- ===== סטטוס ===== --}}

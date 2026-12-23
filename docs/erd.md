@@ -160,6 +160,7 @@ erDiagram
         string email
         string phone
         string sub_status
+        text requested_programs_text
         datetime converted_at
         datetime created_at
         datetime updated_at

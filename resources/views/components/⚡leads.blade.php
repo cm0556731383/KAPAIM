@@ -464,10 +464,13 @@ class extends Component
                                 @foreach ($lead->interestedBundles as $bundle)
                                     <span class="chip">מארז: {{ $bundle->name }}</span>
                                 @endforeach
-                                @if ($lead->interestedPrograms->isEmpty() && $lead->interestedBundles->isEmpty())
+                                @if ($lead->interestedPrograms->isEmpty() && $lead->interestedBundles->isEmpty() && ! $lead->requested_programs_text)
                                     —
                                 @endif
                             </div>
+                            @if ($lead->requested_programs_text)
+                                <div style="font-size:var(--fs-small)" title="{{ $lead->requested_programs_text }}">{{ \Illuminate\Support\Str::limit($lead->requested_programs_text, 60) }}</div>
+                            @endif
                         </td>
                         <td><span class="badge {{ Lead::badgeClassForStatusName($lead->status?->name) }}">{{ $lead->status?->name }}@if ($lead->sub_status) · {{ $lead->sub_status }} @endif</span></td>
                         <td>{{ $lead->assignedUser?->name ?? '—' }}</td>
