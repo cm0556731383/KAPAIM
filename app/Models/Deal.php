@@ -31,7 +31,7 @@ use RuntimeException;
 #[Fillable([
     'customer_id', 'program_id', 'bundle_id', 'status_id', 'agreed_amount', 'students_count', 'price_per_student', 'discount_percent', 'vat_percent',
     'program_price_snapshot', 'bundle_price_snapshot', 'class_tier', 'program_name_snapshot', 'bundle_name_snapshot',
-    'payment_method_id', 'special_request', 'order_purpose', 'is_past_deal', 'purchased_at', 'completed_at', 'version',
+    'payment_method_id', 'special_request', 'order_purpose', 'is_past_deal', 'purchased_at', 'expected_payment_date', 'completed_at', 'version',
 ])]
 class Deal extends Model
 {
@@ -40,6 +40,8 @@ class Deal extends Model
     /** Opens/closes the deal's handling tasks (App\Services\DealTasks). */
     protected static function booted(): void
     {
+        // תאריך צפי תשלום: the day the deal was opened, until changed on its card.
+        static::creating(fn (self $deal) => $deal->expected_payment_date ??= $deal->purchased_at);
         static::saved(fn (self $deal) => \App\Services\DealTasks::sync($deal));
     }
 
@@ -72,6 +74,7 @@ class Deal extends Model
             'program_price_snapshot' => 'decimal:2',
             'bundle_price_snapshot' => 'decimal:2',
             'purchased_at' => 'datetime',
+            'expected_payment_date' => 'date',
             'completed_at' => 'datetime',
             'is_past_deal' => 'boolean',
         ];

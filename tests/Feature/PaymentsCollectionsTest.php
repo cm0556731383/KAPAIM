@@ -806,6 +806,44 @@ class PaymentsCollectionsTest extends TestCase
         $this->assertTrue($this->homeLabels()->contains($deal->customer->school->name.' — נחתמו טופס הזמנה וחוזה, לגבייה'));
     }
 
+    public function test_the_collection_task_shows_only_from_the_deals_expected_payment_date(): void
+    {
+        $deal = $this->createDeal();
+        $label = $deal->customer->school->name.' — נשלחה חשבונית, ממתינה לתשלום';
+        $this->assertSame($deal->purchased_at->toDateString(), $deal->fresh()->expected_payment_date->toDateString());
+        $save = fn (string $date) => Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal->fresh()])
+            ->set('expectedPaymentDate', $date)->call('saveDetails')->assertHasNoErrors()->assertSet('detailsError', null);
+        $open = fn () => Task::where('deal_id', $deal->id)->where('task_type', 'collection')->where('status', 'open')->get();
+
+        $save(today()->addDays(30)->toDateString());
+        Document::recordExternal($deal->fresh(), 'invoice', 'sent', today(), '77', app(\App\Services\ActivityLogger::class));
+
+        // Waiting: owed, but not on the lists — nor renewed weekly meanwhile.
+        $this->assertTrue($open()->sole()->due_at->isSameDay(today()->addDays(30)));
+        $this->assertFalse($this->homeLabels()->contains($label));
+        $this->assertGreaterThan(0, app(\App\Services\DashboardMetrics::class)->balance($this->owner)['upcoming']);
+        $this->travel(10)->days();
+        $this->artisan('collections:process');
+        $this->assertFalse($this->homeLabels()->contains($label));
+
+        // Moved up to today: on the lists at once. Marked handled, then moved ahead: comes back on the new date.
+        $save(today()->toDateString());
+        $this->assertTrue($this->homeLabels()->contains($label));
+        $open()->sole()->markHandled();
+        $save(today()->addDays(5)->toDateString());
+        $this->assertFalse($this->homeLabels()->contains($label));
+
+        $this->travel(5)->days();
+        $this->artisan('collections:process');
+        $this->assertCount(1, $open());
+        $this->assertTrue($this->homeLabels()->contains($label));
+
+        // Emptied: back to the day the deal was opened.
+        $save('');
+        $this->assertSame($deal->purchased_at->toDateString(), $deal->fresh()->expected_payment_date->toDateString());
+        $this->assertTrue($this->homeLabels()->contains($label));
+    }
+
     public function test_a_sent_invoice_opens_a_send_materials_task_until_the_materials_go_out(): void
     {
         $deal = $this->dealWithInvoice();

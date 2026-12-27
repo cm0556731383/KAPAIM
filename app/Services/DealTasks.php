@@ -8,6 +8,7 @@ use App\Models\Document;
 use App\Models\MaterialDelivery;
 use App\Models\Task;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
@@ -17,7 +18,9 @@ use Illuminate\Support\Collection;
  *  - send_contract: a quote was confirmed but no contract has been sent yet.
  *  - collection: the order form and contract are both signed, or an invoice
  *    was issued, and the deal is not paid (or covered by checks received).
- *    ProcessCollectionTasks renews it weekly.
+ *    ProcessCollectionTasks renews it weekly. Before the deal's expected
+ *    payment date (תאריך צפי תשלום) it waits, put off to that date: the money
+ *    counts in the balance, but the task isn't on the lists yet.
  *  - send_materials: an invoice was issued (or the deal is paid) and a
  *    program in the deal has no materials delivery to the customer yet.
  *
@@ -91,6 +94,8 @@ class DealTasks
             return null;
         }
 
+        $waitsUntil = $type === self::COLLECTION ? self::collectionWaitsUntil($deal) : null;
+
         return Task::create([
             'user_id' => $userId,
             'customer_id' => $deal->customer_id,
@@ -98,8 +103,37 @@ class DealTasks
             'task_type' => $type,
             'status' => Task::STATUS_OPEN,
             'title' => self::TITLES[$type].' — '.$deal->itemsLabel(),
-            'due_at' => $type === self::COLLECTION ? now()->addDays(7) : now(),
+            'due_at' => $waitsUntil ?? ($type === self::COLLECTION ? now()->addDays(7) : now()),
+            'snoozed_until' => $waitsUntil,
         ]);
+    }
+
+    /** The deal's expected payment date, while it's still ahead. */
+    private static function collectionWaitsUntil(Deal $deal): ?Carbon
+    {
+        return $deal->expected_payment_date?->isAfter(today()) ? $deal->expected_payment_date : null;
+    }
+
+    /**
+     * The expected payment date was changed on the deal card: the collection
+     * task moves to it — also one put off by hand or marked "טופל" before.
+     */
+    public static function rescheduleCollection(Deal $deal): void
+    {
+        Task::where('deal_id', $deal->id)->where('task_type', self::COLLECTION)->whereNotNull('handled_at')->update(['handled_at' => null]);
+        self::sync($deal);
+
+        $waitsUntil = self::collectionWaitsUntil($deal);
+
+        Task::where('deal_id', $deal->id)->where('task_type', self::COLLECTION)->where('status', Task::STATUS_OPEN)->get()
+            ->each(function (Task $task) use ($waitsUntil) {
+                if ($waitsUntil) {
+                    $task->postponeTo($waitsUntil);
+                } elseif ($task->snoozed_until?->isAfter(today())) {
+                    // No longer waiting: as if it opened now.
+                    $task->update(['due_at' => now()->addDays(7), 'snoozed_until' => null]);
+                }
+            });
     }
 
     /** @param Collection<int, Document> $documents */

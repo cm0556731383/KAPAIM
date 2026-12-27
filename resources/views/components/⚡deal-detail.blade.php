@@ -69,6 +69,9 @@ class extends Component
 
     public bool $isPastDeal = false;
 
+    /** תאריך צפי תשלום — the collection task shows from this date; emptied = the day the deal was opened. */
+    public string $expectedPaymentDate = '';
+
     public string $studentsCount = '';
 
     /** Price by number of students — the agreed amount is students × price per student. */
@@ -311,6 +314,7 @@ class extends Component
         $this->specialRequest = (string) $this->deal->special_request;
         $this->orderPurpose = (string) $this->deal->order_purpose;
         $this->isPastDeal = (bool) $this->deal->is_past_deal;
+        $this->expectedPaymentDate = (string) ($this->deal->expected_payment_date ?? $this->deal->purchased_at)?->toDateString();
         $this->includesVat = $this->deal->includesVat();
         $this->studentsCount = (string) ($this->deal->students_count ?? '');
         $this->pricedPerStudent = $this->deal->isPricedPerStudent();
@@ -368,11 +372,15 @@ class extends Component
             'specialRequest' => ['nullable', 'string'],
             'orderPurpose' => ['nullable', 'string', 'max:2000'],
             'isPastDeal' => ['boolean'],
+            'expectedPaymentDate' => ['nullable', 'date_format:Y-m-d'],
             'paymentMethodId' => ['nullable', 'exists:payment_methods,id'],
             'studentsCount' => ['nullable', 'integer', 'min:0'],
             'discountPercent' => ['nullable', 'numeric', 'min:0', 'lt:100'],
             'includesVat' => ['boolean'],
-        ], [], ['agreedAmount' => 'סכום מוסכם', 'studentsCount' => 'מספר תלמידות', 'orderPurpose' => 'מטרת ההזמנה', 'discountPercent' => 'אחוז הנחה']);
+        ], [], ['agreedAmount' => 'סכום מוסכם', 'studentsCount' => 'מספר תלמידות', 'orderPurpose' => 'מטרת ההזמנה', 'discountPercent' => 'אחוז הנחה', 'expectedPaymentDate' => 'תאריך צפי תשלום']);
+
+        $expectedPaymentDate = $data['expectedPaymentDate'] ?: $this->deal->purchased_at->toDateString();
+        $expectedDateChanged = $expectedPaymentDate !== $this->deal->expected_payment_date?->toDateString();
 
         $lockReason = $this->deal->amountLockReason();
         $discountPercent = (float) $data['discountPercent'] > 0 ? round((float) $data['discountPercent'], 2) : null;
@@ -415,6 +423,7 @@ class extends Component
                 'special_request' => $data['specialRequest'] ?: null,
                 'order_purpose' => trim((string) $data['orderPurpose']) ?: null,
                 'is_past_deal' => (bool) $data['isPastDeal'],
+                'expected_payment_date' => $expectedPaymentDate,
                 'students_count' => $data['studentsCount'] !== null && $data['studentsCount'] !== '' ? (int) $data['studentsCount'] : null,
                 'price_per_student' => $this->pricedPerStudent ? round((float) $this->pricePerStudent, 2) : null,
                 'payment_method_id' => $data['paymentMethodId'] ?: null,
@@ -429,7 +438,11 @@ class extends Component
             $this->deal->refresh()->syncSubscriptionPrice();
         }
 
-        $activityLogger->log('deal.updated', "עודכנו פרטי עסקה #{$this->deal->id}".($discountChanged ? ($discountPercent ? " — הנחה {$this->deal->discountLabel()}" : ' — ההנחה הוסרה') : '').($vatChanged ? ($vatPercent ? ' — כולל מע"מ' : ' — ללא מע"מ') : ''), [
+        if ($expectedDateChanged) {
+            \App\Services\DealTasks::rescheduleCollection($this->deal);
+        }
+
+        $activityLogger->log('deal.updated', "עודכנו פרטי עסקה #{$this->deal->id}".($discountChanged ? ($discountPercent ? " — הנחה {$this->deal->discountLabel()}" : ' — ההנחה הוסרה') : '').($vatChanged ? ($vatPercent ? ' — כולל מע"מ' : ' — ללא מע"מ') : '').($expectedDateChanged ? ' — צפי תשלום '.$this->deal->expected_payment_date->format('d/m/Y') : ''), [
             'deal_id' => $this->deal->id, 'customer_id' => $this->deal->customer_id,
         ]);
 
@@ -1816,6 +1829,11 @@ class extends Component
                                 <option value="{{ $option->id }}">{{ $option->name }}</option>
                             @endforeach
                         </select>
+                    </div>
+                    <div>
+                        <label for="expectedPaymentDate">תאריך צפי תשלום</label>
+                        <input type="date" id="expectedPaymentDate" wire:model="expectedPaymentDate">
+                        @error('expectedPaymentDate') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                     </div>
                     <div>
                         <label for="studentsCount">מספר תלמידות</label>

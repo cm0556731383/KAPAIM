@@ -1747,6 +1747,7 @@ class extends Component
     {
         return Task::where('task_type', 'collection')
             ->where('status', \App\Models\Task::STATUS_OPEN)
+            ->notSnoozed()
             ->whereIn('deal_id', $this->customer->deals()->pluck('id'))
             ->with('deal')
             ->latest('id')

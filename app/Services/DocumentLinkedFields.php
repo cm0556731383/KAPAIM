@@ -64,6 +64,7 @@ class DocumentLinkedFields
         'deal.list_price' => 'מחיר מחירון',
         'deal.discount' => 'הנחה (מחיר מחירון פחות הסכום המוסכם)',
         'deal.purchased_at' => 'תאריך פתיחת העסקה',
+        'deal.expected_payment_date' => 'תאריך צפי תשלום',
         'deal.status' => 'סטטוס העסקה',
         'deal.payment_method' => 'אמצעי תשלום',
         'deal.business_entity' => 'עוסק',
@@ -249,6 +250,7 @@ class DocumentLinkedFields
                 ? self::money((float) $listPrice - (float) $deal->agreed_amount)
                 : null,
             'deal.purchased_at' => $deal->purchased_at?->format('d/m/Y'),
+            'deal.expected_payment_date' => $deal->expected_payment_date?->format('d/m/Y'),
             'deal.status' => $deal->status?->name,
             'deal.payment_method' => $deal->paymentMethod?->name,
             'deal.business_entity' => $deal->businessEntity?->name,
