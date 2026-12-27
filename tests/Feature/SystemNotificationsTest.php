@@ -90,16 +90,13 @@ class SystemNotificationsTest extends TestCase
             ->assertDispatched('notify', type: 'warning');
     }
 
-    public function test_changing_a_deal_status_dispatches_a_success_notification(): void
+    public function test_cancelling_a_deal_dispatches_a_success_notification(): void
     {
         $deal = $this->createDeal(agreedAmount: 1000);
-        // "שולמה" can't be chosen by hand any more (Deal::manualStatusChangeError()); a custom status can.
-        $custom = StatusDefinition::create(['scope' => 'deal', 'name' => 'ממתינה לאישור הנהלה', 'is_active' => true, 'sort_order' => 5]);
 
         Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
-            ->set('selectedStatusId', (string) $custom->id)
-            ->call('updateStatus')
-            ->assertDispatched('notify', type: 'success', message: "סטטוס העסקה עודכן ל\"{$custom->name}\".");
+            ->call('cancelDeal')
+            ->assertDispatched('notify', type: 'success', message: 'העסקה בוטלה.');
     }
 
     /** FR-7.26 spot check: the toast is additional feedback, never a replacement for the activity log. */
@@ -203,19 +200,9 @@ class SystemNotificationsTest extends TestCase
         $component->set('materialsRecipientName', 'x')->assertNotDispatched('notify');
     }
 
-    /** Cancelling a deal (status -> מבוטלת) needs confirmation; routine progression does not. */
-    public function test_selecting_the_cancelled_deal_status_requires_confirmation_but_other_statuses_do_not(): void
+    public function test_cancelling_a_deal_requires_confirmation(): void
     {
-        $deal = $this->createDeal();
-        $paid = StatusDefinition::create(['scope' => 'deal', 'name' => 'שולמה', 'is_active' => true, 'sort_order' => 3]);
-        $cancelled = StatusDefinition::create(['scope' => 'deal', 'name' => 'מבוטלת', 'is_active' => true, 'sort_order' => 4]);
-
-        $component = Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal]);
-
-        $component->set('selectedStatusId', (string) $paid->id)
-            ->assertDontSeeHtml('wire:confirm="ביטול העסקה אינו הפיך — האם להמשיך?"');
-
-        $component->set('selectedStatusId', (string) $cancelled->id)
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $this->createDeal()])
             ->assertSeeHtml('wire:confirm="ביטול העסקה אינו הפיך — האם להמשיך?"');
     }
 
@@ -250,7 +237,6 @@ class SystemNotificationsTest extends TestCase
     {
         $deal = $this->createDeal();
         $invoiceSent = StatusDefinition::create(['scope' => 'deal', 'name' => 'נשלחה חשבונית', 'is_active' => true, 'sort_order' => 2]);
-        $paid = StatusDefinition::create(['scope' => 'deal', 'name' => 'שולמה', 'is_active' => true, 'sort_order' => 3]);
 
         $component = Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal]);
 
@@ -259,8 +245,7 @@ class SystemNotificationsTest extends TestCase
             'version' => $deal->version + 1,
         ]);
 
-        $component->set('selectedStatusId', (string) $paid->id)
-            ->call('updateStatus')
+        $component->call('cancelDeal')
             ->assertSet('statusError', fn ($message) => ! empty($message));
 
         $component->assertDispatched('notify', type: 'error', message: $component->get('statusError'), sticky: true);

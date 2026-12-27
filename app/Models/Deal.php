@@ -41,7 +41,16 @@ class Deal extends Model
     protected static function booted(): void
     {
         // תאריך צפי תשלום: the day the deal was opened, until changed on its card.
-        static::creating(fn (self $deal) => $deal->expected_payment_date ??= $deal->purchased_at);
+        static::creating(function (self $deal) {
+            $deal->expected_payment_date ??= $deal->purchased_at;
+            $deal->status_changed_at ??= $deal->purchased_at ?? now();
+        });
+        // The query updates (updateStatusWithLock(), recordPayment()) stamp it themselves.
+        static::updating(function (self $deal) {
+            if ($deal->isDirty('status_id')) {
+                $deal->status_changed_at = now();
+            }
+        });
         static::saved(fn (self $deal) => \App\Services\DealTasks::sync($deal));
     }
 
@@ -74,6 +83,7 @@ class Deal extends Model
             'program_price_snapshot' => 'decimal:2',
             'bundle_price_snapshot' => 'decimal:2',
             'purchased_at' => 'datetime',
+            'status_changed_at' => 'datetime',
             'expected_payment_date' => 'date',
             'completed_at' => 'datetime',
             'is_past_deal' => 'boolean',
@@ -778,6 +788,10 @@ class Deal extends Model
 
         $attributes = ['status_id' => $newStatusId, 'version' => DB::raw('version + 1')];
 
+        if ((int) $this->status_id !== $newStatusId) {
+            $attributes['status_changed_at'] = now();
+        }
+
         if (in_array($newStatus->name, self::TERMINAL_STATUS_NAMES, true) && ! $this->completed_at) {
             $attributes['completed_at'] = now();
         }
@@ -1131,6 +1145,7 @@ class Deal extends Model
                     ['is_active' => true, 'sort_order' => 3],
                 );
                 $attributes['status_id'] = $paidStatus->id;
+                $attributes['status_changed_at'] = now();
                 $attributes['completed_at'] = $this->completed_at ?? now();
             }
 

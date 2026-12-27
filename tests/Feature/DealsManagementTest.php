@@ -228,9 +228,9 @@ class DealsManagementTest extends TestCase
         $cancelled = StatusDefinition::create(['scope' => 'deal', 'name' => 'מבוטלת', 'is_active' => true, 'sort_order' => 4]);
 
         Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
-            ->set('selectedStatusId', (string) $cancelled->id)
-            ->call('updateStatus')
-            ->assertSet('statusError', null);
+            ->call('cancelDeal')
+            ->assertSet('statusError', null)
+            ->assertDontSeeHtml('wire:click="cancelDeal"');
 
         $deal->refresh();
         $this->assertSame($cancelled->id, $deal->status_id);
@@ -266,7 +266,6 @@ class DealsManagementTest extends TestCase
     {
         $deal = $this->createDeal();
         $invoiceSent = StatusDefinition::create(['scope' => 'deal', 'name' => 'נשלחה חשבונית', 'is_active' => true, 'sort_order' => 2]);
-        $paid = StatusDefinition::create(['scope' => 'deal', 'name' => 'שולמה', 'is_active' => true, 'sort_order' => 3]);
 
         $component = Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal]);
 
@@ -276,14 +275,12 @@ class DealsManagementTest extends TestCase
             'version' => $deal->version + 1,
         ]);
 
-        $component->set('selectedStatusId', (string) $paid->id)
-            ->call('updateStatus')
+        $component->call('cancelDeal')
             ->assertSet('statusError', fn ($message) => ! empty($message));
 
         // The second (stale) update must NOT have applied.
         $deal->refresh();
         $this->assertSame($invoiceSent->id, $deal->status_id);
-        $this->assertNotSame($paid->id, $deal->status_id);
     }
 
     public function test_customer_cards_deals_tab_renders_real_deal_data(): void

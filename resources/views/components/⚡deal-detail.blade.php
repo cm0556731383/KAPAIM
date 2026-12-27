@@ -59,7 +59,6 @@ class extends Component
     /** The `version` this component loaded the deal with — see Deal::updateStatusWithLock(). */
     public int $loadedVersion;
 
-    public string $selectedStatusId = '';
 
     public string $agreedAmount = '';
 
@@ -307,7 +306,6 @@ class extends Component
     private function syncFields(): void
     {
         $this->loadedVersion = $this->deal->version;
-        $this->selectedStatusId = (string) $this->deal->status_id;
         // The amount field is the price before the discount; the deal keeps the one after it.
         $this->agreedAmount = (string) $this->deal->amountBeforeDiscount();
         $this->discountPercent = $this->deal->hasDiscount() ? rtrim($this->deal->discountLabel(), '%') : '';
@@ -458,72 +456,54 @@ class extends Component
     }
 
     /**
-     * FR-8.19 (this stage's slice): status changes go through
-     * Deal::updateStatusWithLock(), which enforces `WHERE id = ? AND
-     * version = ?` — a conflict (someone else changed the deal first)
-     * surfaces here as a friendly banner instead of silently overwriting.
+     * The status follows what happens on the deal (invoice, payments) and is
+     * never set by hand (business owner, 2026-12-27) — except cancelling,
+     * which is this action. A subscription deal is cancelled from the
+     * customer card (Deal::manualStatusChangeError()). FR-8.19: a deal
+     * someone else changed meanwhile gives a conflict message.
      */
-    public function updateStatus(ActivityLogger $activityLogger): void
+    public function cancelDeal(ActivityLogger $activityLogger): void
     {
         $this->statusError = null;
 
-        $data = $this->validate(['selectedStatusId' => ['required', \Illuminate\Validation\Rule::exists('status_definitions', 'id')->where('scope', 'deal')]]);
-
-        $oldStatusName = $this->deal->status?->name;
-        $newStatus = StatusDefinition::findOrFail($data['selectedStatusId']);
-
-        // Cancellation is final; "שולמה"/"נשלחה חשבונית" follow payments and invoices.
-        if ($error = $this->deal->manualStatusChangeError($newStatus)) {
-            $this->statusError = $error;
-            $this->syncFields();
+        if (! $this->canCancelDeal()) {
+            $this->statusError = $this->deal->manualStatusChangeError($this->cancelledStatus()) ?? 'העסקה כבר מבוטלת.';
 
             return;
         }
 
+        $oldStatusName = $this->deal->status?->name;
+        $cancelled = $this->cancelledStatus();
+
         try {
-            $this->deal->updateStatusWithLock($this->loadedVersion, $newStatus->id);
+            $this->deal->updateStatusWithLock($this->loadedVersion, $cancelled->id);
         } catch (\RuntimeException $e) {
             $this->statusError = $e->getMessage();
 
             return;
         }
 
-        $activityLogger->log('deal.status_changed', "סטטוס עסקה #{$this->deal->id} שונה מ\"{$oldStatusName}\" ל\"{$newStatus->name}\"", [
+        $activityLogger->log('deal.status_changed', "סטטוס עסקה #{$this->deal->id} שונה מ\"{$oldStatusName}\" ל\"{$cancelled->name}\"", [
             'deal_id' => $this->deal->id,
             'customer_id' => $this->deal->customer_id,
-            'metadata' => ['old_status' => $oldStatusName, 'new_status' => $newStatus->name],
+            'metadata' => ['old_status' => $oldStatusName, 'new_status' => $cancelled->name],
         ]);
 
         $this->deal->load('status');
         $this->syncFields();
 
-        $this->notifySuccess("סטטוס העסקה עודכן ל\"{$newStatus->name}\".");
+        $this->notifySuccess('העסקה בוטלה.');
     }
 
-    /**
-     * FR-7.24: the "עדכון סטטוס" submit button only needs a confirmation
-     * when the selected status is the terminal/irreversible one — routine
-     * status progression (quote -> paid, etc.) isn't warned. The select
-     * uses wire:model.live so this re-evaluates server-side on every change.
-     */
-    public function isSelectedStatusCancellation(): bool
+    public function canCancelDeal(): bool
     {
-        return optional($this->dealStatuses->firstWhere('id', (int) $this->selectedStatusId))->name === Deal::CANCELLED_STATUS_NAME;
+        return $this->deal->status?->name !== Deal::CANCELLED_STATUS_NAME
+            && $this->deal->manualStatusChangeError($this->cancelledStatus()) === null;
     }
 
-    #[Computed]
-    public function dealStatuses()
+    private function cancelledStatus(): StatusDefinition
     {
-        return StatusDefinition::where('scope', 'deal')->where('is_active', true)->orderBy('sort_order')->get();
-    }
-
-    /** The dropdown offers only the current status and the ones a user may set by hand. */
-    #[Computed]
-    public function selectableDealStatuses()
-    {
-        return $this->dealStatuses
-            ->filter(fn (StatusDefinition $status) => $status->id === $this->deal->status_id || ! $this->deal->manualStatusChangeError($status))
-            ->values();
+        return StatusDefinition::firstOrCreate(['scope' => 'deal', 'name' => Deal::CANCELLED_STATUS_NAME], ['is_active' => true, 'sort_order' => 4]);
     }
 
     #[Computed]
@@ -917,7 +897,6 @@ class extends Component
 
         $this->deal->refresh();
         $this->loadedVersion = (int) $this->deal->version;
-        $this->selectedStatusId = (string) $this->deal->status_id;
         $this->reset(['externalType', 'externalState', 'externalDate', 'externalNumber']);
         unset($this->documents);
         $this->dispatch('close-modals');
@@ -946,7 +925,6 @@ class extends Component
 
         $this->deal->refresh();
         $this->loadedVersion = (int) $this->deal->version;
-        $this->selectedStatusId = (string) $this->deal->status_id;
         unset($this->documents);
         $this->notifySuccess('המסמך נמחק.');
     }
@@ -1741,7 +1719,7 @@ class extends Component
         </div>
     @endif
 
-    <div class="cols2">
+    <div class="deal-top">
         <div>
             {{-- ===== התוכניות והמארזים בעסקה (DEAL_ITEM snapshots, 2026-11-24) ===== --}}
             <div class="card" style="margin-bottom:var(--sp-lg)">
@@ -1875,33 +1853,16 @@ class extends Component
             </div>
         </div>
 
-        <div>
-            {{-- ===== סטטוס עסקי ===== --}}
+        {{-- ===== סטטוס עסקי ===== --}}
+        <div class="deal-status">
             <div class="card">
-                <h3>סטטוס עסקה</h3>
-                <form wire:submit="updateStatus" class="form-grid">
-                    <div class="full">
-                        <label for="selectedStatusId">סטטוס</label>
-                        <select id="selectedStatusId" wire:model.live="selectedStatusId">
-                            @foreach ($this->selectableDealStatuses as $status)
-                                <option value="{{ $status->id }}">{{ $status->name }}</option>
-                            @endforeach
-                        </select>
-                        <div style="color: var(--color-text-secondary); font-size: var(--fs-caption); margin-top: 4px;">"נשלחה חשבונית" ו"שולמה" מתעדכנים אוטומטית לפי החשבונית והתשלומים.</div>
-                        @error('selectedStatusId') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
-                    </div>
-                    <div class="full">
-                        <button
-                            type="submit"
-                            class="btn btn-primary"
-                            @if ($this->isSelectedStatusCancellation()) wire:confirm="ביטול העסקה אינו הפיך — האם להמשיך?" @endif
-                        >עדכון סטטוס</button>
-                    </div>
-                </form>
-                @if ($deal->completed_at)
-                    <div class="field" style="margin-top:var(--sp-md)"><div class="k">הושלמה בתאריך</div><div class="v ltr-num">{{ $deal->completed_at->format('d/m/Y H:i') }}</div></div>
-                @endif
+                <div class="k">סטטוס העסקה</div>
+                <span class="badge {{ \App\Models\Deal::badgeClassForStatusName($deal->status?->name) }}">{{ $deal->status?->name }}</span>
+                <div class="date ltr-num" title="תאריך עדכון">{{ $deal->status_changed_at?->format('d/m/Y') }}</div>
             </div>
+            @if ($this->canCancelDeal())
+                <button type="button" class="btn" wire:click="cancelDeal" wire:confirm="ביטול העסקה אינו הפיך — האם להמשיך?">ביטול העסקה</button>
+            @endif
         </div>
     </div>
 

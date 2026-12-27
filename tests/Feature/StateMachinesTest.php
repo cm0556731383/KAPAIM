@@ -51,17 +51,17 @@ class StateMachinesTest extends TestCase
 
     // ----- deal -----
 
-    public function test_an_unpaid_deal_cannot_be_marked_paid_by_hand(): void
+    /** 2026-12-27: the status follows what happens on the deal — the card only shows it, and can cancel. */
+    public function test_a_deals_status_is_not_edited_by_hand(): void
     {
         $deal = $this->createDeal(1000);
-        $paid = $this->dealStatus(Deal::PAID_STATUS_NAME);
 
         Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
-            ->set('selectedStatusId', (string) $paid->id)
-            ->call('updateStatus');
+            ->assertSee('סטטוס העסקה')
+            ->assertDontSee('עדכון סטטוס')
+            ->assertSeeHtml('wire:click="cancelDeal"');
 
-        $this->assertSame(Deal::DEFAULT_STATUS_NAME, $deal->fresh()->status->name);
-        $this->assertNull($deal->fresh()->completed_at);
+        $this->assertNotNull($deal->manualStatusChangeError($this->dealStatus(Deal::PAID_STATUS_NAME)));
     }
 
     public function test_invoice_sent_cannot_be_claimed_without_an_invoice(): void
@@ -71,18 +71,6 @@ class StateMachinesTest extends TestCase
         $this->assertNotNull($deal->manualStatusChangeError($this->dealStatus(Deal::INVOICE_SENT_STATUS_NAME)));
     }
 
-    public function test_the_dropdown_offers_only_statuses_a_user_may_set(): void
-    {
-        $deal = $this->createDeal(1000);
-
-        $names = Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal])
-            ->instance()->selectableDealStatuses->pluck('name')->all();
-
-        $this->assertContains(Deal::DEFAULT_STATUS_NAME, $names);
-        $this->assertContains(Deal::CANCELLED_STATUS_NAME, $names);
-        $this->assertNotContains(Deal::PAID_STATUS_NAME, $names);
-        $this->assertNotContains(Deal::INVOICE_SENT_STATUS_NAME, $names);
-    }
 
     public function test_a_fully_paid_deal_cannot_be_reopened_by_hand_but_can_be_cancelled(): void
     {

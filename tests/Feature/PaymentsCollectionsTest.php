@@ -79,13 +79,10 @@ class PaymentsCollectionsTest extends TestCase
     {
         $deal = $this->createDeal(400);
         $cancelled = StatusDefinition::firstOrCreate(['scope' => 'deal', 'name' => Deal::CANCELLED_STATUS_NAME], ['is_active' => true, 'sort_order' => 9]);
-        $open = StatusDefinition::where('scope', 'deal')->where('name', Deal::DEFAULT_STATUS_NAME)->first();
         $deal->updateStatusWithLock($deal->version, $cancelled->id);
 
         Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal->fresh()])
-            ->set('selectedStatusId', (string) $open->id)
-            ->call('updateStatus')
-            ->assertSet('selectedStatusId', (string) $cancelled->id)
+            ->call('cancelDeal')
             ->assertNotSet('statusError', null);
 
         $this->assertSame(Deal::CANCELLED_STATUS_NAME, $deal->fresh()->status->name);
@@ -469,6 +466,37 @@ class PaymentsCollectionsTest extends TestCase
 
         $page->call('clearFilters');
         $this->assertCount(3, $deals());
+    }
+
+    public function test_the_deal_card_shows_when_the_status_last_changed_however_it_changed(): void
+    {
+        $deal = $this->createDeal(400);
+        $changed = fn () => $deal->fresh()->status_changed_at->toDateString();
+        $opened = today()->toDateString();
+        $this->assertSame($opened, $changed());
+
+        // Other edits leave it alone.
+        $this->travel(2)->days();
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal->fresh()])
+            ->set('studentsCount', '12')->call('saveDetails')->assertHasNoErrors();
+        $this->assertSame($opened, $changed());
+
+        // Cancelled.
+        Livewire::actingAs($this->owner)->test('deal-detail', ['deal' => $deal->fresh()])
+            ->call('cancelDeal')
+            ->assertSee(today()->format('d/m/Y'));
+        $this->assertSame(today()->toDateString(), $changed());
+
+        // Paid in full, then the payment is taken back.
+        $paid = $this->dealWithInvoice(300);
+        $this->travel(3)->days();
+        $paid->fresh()->recordPayment($paid->fresh()->version, 300, null, $this->createPaymentMethod()->id);
+        $this->assertSame(today()->toDateString(), $paid->fresh()->status_changed_at->toDateString());
+        $this->travel(1)->days();
+        $paid->payments()->sole()->delete();
+        $paid->fresh()->refreshPaidStatus();
+        $this->assertSame('נשלחה חשבונית', $paid->fresh()->status->name);
+        $this->assertSame(today()->toDateString(), $paid->fresh()->status_changed_at->toDateString());
     }
 
     public function test_sending_an_invoice_moves_an_open_deal_to_invoice_sent(): void

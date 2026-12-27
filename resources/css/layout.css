@@ -269,6 +269,14 @@ td.mono { display: table-cell; }
 .kpi .delta { font-size: var(--fs-caption); font-weight: 600; margin-top: var(--sp-sm); display: flex; align-items: center; gap: 4px; }
 
 .cols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--sp-lg); align-items: start; }
+/* Deal card, top: the items and details, with a narrow status box and the cancel button beside them. */
+.deal-top { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: var(--sp-lg); align-items: start; }
+.deal-status { display: grid; gap: var(--sp-sm); }
+.deal-status .card { padding: var(--sp-md); text-align: center; }
+.deal-status .k { font-size: var(--fs-small); font-weight: 600; margin-bottom: 8px; }
+.deal-status .date { font-size: var(--fs-caption); color: var(--color-text-secondary); margin-top: 6px; }
+.deal-status .btn { width: 100%; justify-content: center; background: var(--color-surface); border: 1px solid var(--color-error); color: var(--color-error); }
+.deal-status .btn:hover { background: var(--color-error-bg); }
 .list-item { display: flex; justify-content: space-between; align-items: center; padding: var(--sp-sm) 0; border-bottom: 1px solid var(--color-border); }
 .list-item:last-child { border-bottom: none; }
 .list-item .who { font-size: var(--fs-caption); color: var(--color-text-secondary); }
@@ -372,7 +380,8 @@ td.mono { display: table-cell; }
   .topbar { flex-direction: column; align-items: stretch; gap: var(--sp-sm); }
   .topbar-user { flex-wrap: wrap; }
 
-  .cols, .cols2 { grid-template-columns: 1fr; }
+  .cols, .cols2, .deal-top { grid-template-columns: 1fr; }
+  .deal-status { order: -1; max-width: 190px; }
   .form-grid { grid-template-columns: 1fr; }
   .form-grid .full { grid-column: 1; }
   .form-grid .beside-field { padding-top: 0; }
