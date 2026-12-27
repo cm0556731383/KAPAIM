@@ -596,7 +596,7 @@ class extends Component
         ]);
 
         $this->resetContactForm();
-        unset($this->contacts);
+        unset($this->contacts, $this->smovePendingEmails);
 
         $this->dispatch('close-modals');
         $this->notifySuccess("איש קשר \"{$contact->name}\" נוסף בהצלחה.");
@@ -628,7 +628,7 @@ class extends Component
         ]);
 
         $this->resetContactForm();
-        unset($this->contacts);
+        unset($this->contacts, $this->smovePendingEmails);
     }
 
     public function cancelContactEdit(): void
@@ -655,7 +655,7 @@ class extends Component
             $this->resetContactForm();
         }
 
-        unset($this->contacts);
+        unset($this->contacts, $this->smovePendingEmails);
         unset($this->recentlyRemovedContacts);
 
         $this->notifySuccess("איש קשר \"{$name}\" הוסר.");
@@ -670,7 +670,7 @@ class extends Component
         $contact = $this->lead->cardContacts()->onlyTrashed()->findOrFail($id);
         $contact->restore($activityLogger);
 
-        unset($this->contacts);
+        unset($this->contacts, $this->smovePendingEmails);
         unset($this->recentlyRemovedContacts);
 
         $this->notifySuccess("איש קשר \"{$contact->name}\" שוחזר.");
@@ -955,6 +955,13 @@ class extends Component
     public function contacts()
     {
         return $this->lead->school ? $this->lead->cardContacts()->orderByDesc('is_primary')->orderBy('name')->get() : collect();
+    }
+
+    /** Emails of this card's contacts still waiting to join Smove (SmovePendingSync). */
+    #[Computed]
+    public function smovePendingEmails()
+    {
+        return \App\Models\SmovePendingSync::joiningEmails($this->contacts);
     }
 
     #[Computed]
@@ -1431,6 +1438,7 @@ class extends Component
                                 <div class="actions">
                                     @if ($contact->is_primary)<span class="badge badge-primary">ראשי</span>@endif
                                     @if ($contact->is_accounting_contact)<span class="badge badge-neutral">חשבונאי</span>@endif
+                                    <x-smove-badge :contact="$contact" :pending="$this->smovePendingEmails" />
                                     <button type="button" class="btn btn-ghost btn-sm" wire:click="editContact({{ $contact->id }})">עריכה</button>
                                 </div>
                             </div>

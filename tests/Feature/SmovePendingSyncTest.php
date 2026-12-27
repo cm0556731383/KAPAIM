@@ -120,6 +120,32 @@ class SmovePendingSyncTest extends TestCase
         $this->assertSame(0, SmovePendingSync::count());
     }
 
+    private function openLead(string $email, string $school): \App\Models\Lead
+    {
+        Livewire::actingAs($this->owner)->test('leads')
+            ->set('newContactName', 'יפית')->set('newSchoolName', $school)
+            ->set('newEmail', $email)->set('newPhone', '050-1234567')
+            ->call('addLead')->assertHasNoErrors()->assertRedirect();
+
+        return \App\Models\Lead::latest('id')->first();
+    }
+
+    public function test_a_new_leads_contact_shows_its_smove_state_on_the_lead_card(): void
+    {
+        $lead = $this->openLead('up@orot.test', 'אורות');
+        $this->assertSame(42, (int) $lead->cardContacts()->sole()->smove_contact_id);
+        Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => $lead])->assertSee('נמצא ברשימת התפוצה ב־Smove');
+
+        $this->smove = [401, 'Authentication failed'];
+        $waiting = $this->openLead('Down@nitzanim.test', 'ניצנים');
+        Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => $waiting])->assertSee('ממתין ל־Smove');
+
+        $this->smove = 'up';
+        $this->sync();
+        Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => $waiting->fresh()])
+            ->assertDontSee('ממתין ל־Smove')->assertSee('נמצא ברשימת התפוצה ב־Smove');
+    }
+
     public function test_a_new_customer_is_saved_while_smove_is_down(): void
     {
         $this->smove = [403, '<!DOCTYPE html>'];

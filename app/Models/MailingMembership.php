@@ -500,9 +500,15 @@ class MailingMembership extends Model
 
         // A joined contact is linked to its Smove contact (contacts.smove_contact_id),
         // like the customer import links them — the card shows it as "Smove".
-        if ($action === 'join' && ($contact['contact_id'] ?? null) && $smove->lastContactId
-            && $operation->status === ExternalOperation::STATUS_SUCCESS) {
-            Contact::whereKey($contact['contact_id'])->update(['smove_contact_id' => $smove->lastContactId]);
+        // A lead joins by its own email, with no contact row named: whoever has that email is linked.
+        if ($action === 'join' && $smove->lastContactId && $operation->status === ExternalOperation::STATUS_SUCCESS) {
+            Contact::query()
+                ->when(
+                    $contact['contact_id'] ?? null,
+                    fn ($query, $id) => $query->whereKey($id),
+                    fn ($query) => $query->whereRaw('LOWER(TRIM(email)) = ?', [SmovePendingSync::normalize($contact['email'])]),
+                )
+                ->update(['smove_contact_id' => $smove->lastContactId]);
         }
     }
 }

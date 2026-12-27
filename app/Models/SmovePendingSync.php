@@ -35,6 +35,14 @@ class SmovePendingSync extends Model
         return self::where('email', self::normalize($email))->first();
     }
 
+    /** Which of these contacts' emails (normalized) still wait to join Smove. */
+    public static function joiningEmails(iterable $contacts): \Illuminate\Support\Collection
+    {
+        return self::where('action', 'join')
+            ->whereIn('email', collect($contacts)->map(fn (Contact $contact) => self::normalize($contact->email)))
+            ->pluck('email');
+    }
+
     /** Whether this failure means "Smove isn't working now" rather than "Smove refused this contact". */
     public static function isOutage(Throwable $e): bool
     {

@@ -1832,9 +1832,7 @@ class extends Component
     #[Computed]
     public function smovePendingEmails()
     {
-        return \App\Models\SmovePendingSync::where('action', 'join')
-            ->whereIn('email', $this->contacts->map(fn (Contact $c) => mb_strtolower(trim((string) $c->email))))
-            ->pluck('email');
+        return \App\Models\SmovePendingSync::joiningEmails($this->contacts);
     }
 
     /** FR-8.22 recovery panel — this customer's contacts removed in roughly the last 30 days. */
@@ -2236,7 +2234,7 @@ class extends Component
                                         @if ($contact->is_accounting_contact)<span class="badge badge-neutral">חשבונאי</span>@endif
                                         @php $contactDeals = $this->deals->whereNotIn('id', $this->contactExclusions->get($contact->id, collect())->all()); @endphp
                                         @if ($contactDeals->count() < $this->deals->count())<span class="badge badge-warning" title="{{ $contactDeals->map(fn ($d) => $d->itemsLabel())->implode(', ') ?: 'אף עסקה' }}">{{ $contactDeals->count() }} מתוך {{ $this->deals->count() }} עסקאות</span>@endif
-                                        @if ($contact->smove_contact_id)<span class="badge badge-success" title="נמצא ברשימת התפוצה ב־Smove (לפי כתובת הדוא״ל)">Smove</span>@elseif ($this->smovePendingEmails->contains(mb_strtolower(trim((string) $contact->email))))<span class="badge badge-warning" title="יתווסף אוטומטית כש־Smove יחזור לפעול">ממתין ל־Smove</span>@endif
+                                        <x-smove-badge :contact="$contact" :pending="$this->smovePendingEmails" />
                                         <button type="button" class="btn btn-ghost btn-sm" wire:click="editContact({{ $contact->id }})">עריכה</button>
                                     </div>
                                 </div>
