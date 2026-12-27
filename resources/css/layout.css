@@ -74,6 +74,9 @@ section > .section-head p { margin: 2px 0 0; color: var(--color-text-secondary);
 .form-grid .full { grid-column: 1 / -1; }
 .checkbox-row { display: flex; align-items: center; gap: 8px; }
 .checkbox-row input { width: auto; }
+/* A lone checkbox beside a labelled field: level with the field itself, not with its label. */
+.form-grid .beside-field { padding-top: 25px; }
+.form-grid .beside-field .checkbox-row { min-height: 45px; }
 
 .immutable-banner {
   display: flex; align-items: center; gap: var(--sp-md);
@@ -372,6 +375,8 @@ td.mono { display: table-cell; }
   .cols, .cols2 { grid-template-columns: 1fr; }
   .form-grid { grid-template-columns: 1fr; }
   .form-grid .full { grid-column: 1; }
+  .form-grid .beside-field { padding-top: 0; }
+  .form-grid .beside-field .checkbox-row { min-height: 0; }
 
   .contact-view { flex-wrap: wrap; }
   .contact-view .actions { flex-wrap: wrap; }

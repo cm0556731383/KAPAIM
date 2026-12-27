@@ -1840,7 +1840,7 @@ class extends Component
                         <input type="text" id="studentsCount" wire:model.live.debounce.400ms="studentsCount" class="ltr-num" dir="ltr" inputmode="numeric">
                         @error('studentsCount') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                     </div>
-                    <div>
+                    <div class="beside-field">
                         <span class="checkbox-row"><input type="checkbox" id="includesVat" wire:model.live="includesVat" @disabled($deal->vatLockReason(! $deal->includesVat()))><label for="includesVat" style="margin:0">כולל מע"מ</label></span>
                         @error('includesVat') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                         @if ($includesVat && is_numeric($agreedAmount))

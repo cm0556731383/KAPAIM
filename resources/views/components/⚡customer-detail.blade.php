@@ -2575,8 +2575,8 @@ class extends Component
                                 <div style="margin-top: 6px;"><span class="badge badge-warning">מנויה לשעבר — זכאית לאחוז הנחה</span></div>
                             @endif
                         </div>
-                        <div>
-                            <span class="checkbox-row" style="margin-top: 26px"><input type="checkbox" id="dealIncludesVat" wire:model="dealIncludesVat"><label for="dealIncludesVat" style="margin:0">כולל מע"מ</label></span>
+                        <div class="beside-field">
+                            <span class="checkbox-row"><input type="checkbox" id="dealIncludesVat" wire:model="dealIncludesVat"><label for="dealIncludesVat" style="margin:0">כולל מע"מ</label></span>
                         </div>
                         <div>
                             <label for="dealPaymentMethodId">אמצעי תשלום</label>
