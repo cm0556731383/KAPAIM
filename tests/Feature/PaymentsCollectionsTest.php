@@ -432,6 +432,45 @@ class PaymentsCollectionsTest extends TestCase
             ->assertSee('אין כרגע עסקאות הממתינות לתשלום');
     }
 
+    public function test_collections_page_filters_both_tables_by_customer_month_status_and_method(): void
+    {
+        $this->travelTo(now()->startOfMonth()->addDays(9)->setTime(12, 0));
+        $method = $this->createPaymentMethod();
+        $now = $this->dealWithInvoice(1200);
+        $now->update(['payment_method_id' => $method->id]);
+        $later = $this->dealWithInvoice(700);
+        $later->update(['expected_payment_date' => today()->addMonthNoOverflow()]);
+        $late = $this->dealWithInvoice(300);
+        Task::where('deal_id', $late->id)->where('task_type', 'collection')->update(['due_at' => now()->subDays(2)]);
+        // Half of it by a check due next month.
+        $checks = $this->createPaymentMethod("צ'קים", 'check');
+        $now->fresh()->recordChecks($now->fresh()->version, [
+            ['number' => '5151', 'due_date' => today()->addMonthNoOverflow()->toDateString(), 'amount' => '600', 'bank' => '', 'branch' => '', 'account' => ''],
+        ], $checks->id);
+
+        $page = Livewire::actingAs($this->owner)->test('collections')
+            ->assertSet('totalOutstanding', 1600.0)->assertSee('5151')->assertDontSee('ניקוי הסינון');
+        $deals = fn () => $page->instance()->awaitingPayment->map(fn ($row) => $row->deal->id)->sort()->values()->all();
+        $checkCount = fn () => $page->instance()->pendingChecks->count();
+
+        $page->set('filterCustomerIds', [(string) $now->customer_id])->assertSet('totalOutstanding', 600.0);
+        $this->assertSame([[$now->id], 1], [$deals(), $checkCount()]);
+
+        $page->call('clearFilters')->set('filterMonths', [today()->addMonthNoOverflow()->format('Y-m')]);
+        $this->assertSame([[$later->id], 1], [$deals(), $checkCount()]);
+
+        $page->call('clearFilters')->set('filterStatuses', ['overdue']);
+        $this->assertSame([[$late->id], 0], [$deals(), $checkCount()]);
+        $page->assertSee('התואמים לסינון')->set('filterStatuses', ['waiting', 'check_waiting']);
+        $this->assertSame([[$later->id], 1], [$deals(), $checkCount()]);
+
+        $page->call('clearFilters')->set('filterMethodIds', ['none']);
+        $this->assertSame([$later->id, $late->id], $deals());
+
+        $page->call('clearFilters');
+        $this->assertCount(3, $deals());
+    }
+
     public function test_sending_an_invoice_moves_an_open_deal_to_invoice_sent(): void
     {
         $deal = $this->dealWithInvoice(600);
