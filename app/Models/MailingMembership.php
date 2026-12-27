@@ -60,6 +60,26 @@ class MailingMembership extends Model
         }
     }
 
+    /** Emails (lower-cased) that couldn't be checked against Smove — see deferring(). */
+    private static array $deferSmoveEmails = [];
+
+    /**
+     * Runs $callback with these emails' joins kept for later (SmovePendingSync)
+     * instead of pushed: Smove was down when they were looked up, so whether
+     * they're already there is checked by smove:sync-pending before joining.
+     */
+    public static function deferring(array $emails, \Closure $callback): mixed
+    {
+        $previous = self::$deferSmoveEmails;
+        self::$deferSmoveEmails = array_merge($previous, array_map(SmovePendingSync::normalize(...), $emails));
+
+        try {
+            return $callback();
+        } finally {
+            self::$deferSmoveEmails = $previous;
+        }
+    }
+
     protected function casts(): array
     {
         return [
@@ -342,6 +362,18 @@ class MailingMembership extends Model
         self::pushToSmove('remove', MailingList::primaryList(), ['email' => $email], $context);
     }
 
+    /** Whether someone active on a mailing list here (customer's contact, lead or supplier) still uses this email. */
+    public static function emailShouldBeListed(string $email): bool
+    {
+        $sameEmail = fn ($query) => $query->whereRaw('LOWER(TRIM(email)) = ?', [SmovePendingSync::normalize($email)]);
+        $active = self::where('membership_status', self::STATUS_ACTIVE);
+
+        return Contact::where($sameEmail)->receivesGeneralMail()
+            ->whereIn('customer_id', (clone $active)->whereNotNull('customer_id')->select('customer_id'))->exists()
+            || (clone $active)->whereIn('lead_id', Lead::where($sameEmail)->select('id'))->exists()
+            || (clone $active)->whereIn('supplier_id', Supplier::where($sameEmail)->select('id'))->exists();
+    }
+
     private static function emailUsedByAnotherActiveCustomer(MailingList $list, Customer $customer, string $email): bool
     {
         $activeCustomers = self::where('mailing_list_id', $list->id)
@@ -362,6 +394,9 @@ class MailingMembership extends Model
         }
 
         if (in_array(mb_strtolower(trim($contact['email'])), self::$skipSmoveEmails, true)) {
+            // On the list and staying there: a removal still waiting for Smove is off.
+            SmovePendingSync::forEmail($contact['email'])?->finish();
+
             return;
         }
 
@@ -373,14 +408,55 @@ class MailingMembership extends Model
         }
 
         $smove = app(SmoveClient::class);
+        $pending = SmovePendingSync::forEmail($contact['email']);
+
+        // Smove couldn't be asked about this email yet: smove:sync-pending asks, then joins.
+        $unchecked = $action === 'join' && ($pending?->unchecked
+            || in_array(SmovePendingSync::normalize($contact['email']), self::$deferSmoveEmails, true));
+
+        if ($unchecked || ($smove->isConfigured() && SmovePendingSync::smoveJustFailed())) {
+            SmovePendingSync::queue($action, $contact, $context, $unchecked);
+
+            return;
+        }
+
+        $outage = null;
 
         $operation = app(ExternalOperationRunner::class)->run(
             'smove',
             'mailing_list_'.$action,
             'app_action',
-            fn () => $smove->syncMailingListMembership($smove->listId(), $action, $contact),
-            array_merge($context, ['description' => ($action === 'join' ? 'הצטרפות' : 'הסרה')." מרשימת תפוצה \"{$list->name}\""]),
+            function () use ($smove, $action, $contact, &$outage) {
+                try {
+                    return $smove->syncMailingListMembership($smove->listId(), $action, $contact);
+                } catch (\Throwable $e) {
+                    $outage = SmovePendingSync::isOutage($e) ? $e : null;
+
+                    throw $e;
+                }
+            },
+            array_merge($context, [
+                'failure_note' => function () use (&$outage) {
+                    return $outage ? 'הפעולה נשמרה ותישלח אוטומטית כש-Smove יחזור לפעול.' : null;
+                },
+                'description' => ($action === 'join' ? 'הצטרפות' : 'הסרה')." מרשימת תפוצה \"{$list->name}\"",
+            ]),
         );
+
+        // Smove is down: kept, and sent by smove:sync-pending once it's back.
+        if ($outage) {
+            SmovePendingSync::queue($action, $contact, $context, attempt: [
+                'external_operation_id' => $operation->id,
+                'last_error' => \Illuminate\Support\Str::limit($outage->getMessage(), 500),
+                'last_attempt_at' => now(),
+            ]);
+
+            return;
+        }
+
+        if ($operation->succeeded()) {
+            $pending?->finish();
+        }
 
         // A joined contact is linked to its Smove contact (contacts.smove_contact_id),
         // like the customer import links them — the card shows it as "Smove".

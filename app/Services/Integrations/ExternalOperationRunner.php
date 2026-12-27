@@ -48,7 +48,8 @@ class ExternalOperationRunner
      *                                         when omitted), failure_note (a
      *                                         sentence added after the error in
      *                                         the activity log, e.g. what happens
-     *                                         next).
+     *                                         next; or a Closure returning it,
+     *                                         called after the failure).
      */
     public function run(string $system, string $operationType, string $triggerSource, Closure $operation, array $context = []): ExternalOperation
     {
@@ -94,7 +95,8 @@ class ExternalOperationRunner
                 'completed_at' => now(),
             ]);
 
-            $note = filled($context['failure_note'] ?? null) ? ' '.$context['failure_note'] : '';
+            $note = value($context['failure_note'] ?? null);
+            $note = filled($note) ? ' '.$note : '';
 
             $this->activityLogger->log(
                 "{$system}.{$operationType}.failed",

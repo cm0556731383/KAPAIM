@@ -50,6 +50,10 @@ Schedule::command('sumit:sync-payments')->twiceDaily(8, 20)->withoutOverlapping(
 // App\Console\Commands\LinkSmoveContacts.
 Schedule::command('smove:link-contacts')->dailyAt('03:30')->withoutOverlapping();
 
+// Contacts that couldn't be sent to Smove while it was down are sent once it's
+// back. Makes no request when nothing is waiting. See App\Console\Commands\SyncPendingSmove.
+Schedule::command('smove:sync-pending')->everyTenMinutes()->withoutOverlapping();
+
 // Uploaded import files are kept only while their check is on screen. One left
 // behind (the page was closed before importing) is deleted after a few hours,
 // at the business owner's request (2026-12-22): nothing is kept "in memory".

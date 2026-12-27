@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Contact;
 use App\Models\Customer;
 use App\Models\MailingMembership;
+use App\Models\SmovePendingSync;
 use App\Models\Task;
 use App\Models\User;
 use App\Services\CustomerImport;
@@ -94,11 +95,15 @@ class LinkSmoveContacts extends Command
             ->whereNotNull('customer_id')
             ->select('customer_id');
 
+        // Waiting for Smove to work again (smove:sync-pending) — a task only if that takes over a day.
+        $waiting = SmovePendingSync::where('created_at', '>', now()->subDay())->pluck('email');
+
         return Contact::whereIn('customer_id', $listed)
             ->whereNotNull('email')->where('email', '!=', '')
             ->orderBy('id')
             ->get()
             ->reject(fn (Contact $contact) => $contact->isAccountingOnly()
+                || $waiting->contains(mb_strtolower(trim((string) $contact->email)))
                 || isset($members[mb_strtolower(trim((string) $contact->email))]))
             ->groupBy('customer_id');
     }

@@ -103,7 +103,7 @@ class SmoveClient
         ]);
 
         if ($response->failed()) {
-            throw new RuntimeException('לא ניתן לבדוק את איש הקשר ב-Smove ('.$response->status().').');
+            throw $this->failure($response, 'לא ניתן לבדוק את איש הקשר ב-Smove ('.$response->status().').');
         }
 
         $match = collect($response->json() ?? [])->first(
@@ -179,6 +179,23 @@ class SmoveClient
         }
     }
 
+    /** Smove's status of this email ('Active' / 'Unsubscribed' / 'Deleted'), null when it isn't there. Throws when Smove can't be read. */
+    public function contactStatus(string $email): ?string
+    {
+        $this->assertConfigured();
+        $response = $this->http()->get('/Contacts/status/'.rawurlencode(trim($email)), ['by' => 'Email']);
+
+        if ($response->status() === 404) {
+            return null;
+        }
+
+        if ($response->failed()) {
+            throw $this->failure($response, 'לא ניתן לבדוק את איש הקשר ב-Smove ('.$response->status().').');
+        }
+
+        return $response->json('status');
+    }
+
     /** When and why the contact unsubscribed, as far as Smove tells. */
     private function unsubscribedText(string $email): string
     {
@@ -226,7 +243,7 @@ class SmoveClient
             ]);
 
             if ($response->failed()) {
-                throw new RuntimeException('לא ניתן לקרוא את רשימת התפוצה מ-Smove ('.$response->status().').');
+                throw $this->failure($response, 'לא ניתן לקרוא את רשימת התפוצה מ-Smove ('.$response->status().').');
             }
 
             $batch = $response->json() ?? [];
@@ -504,10 +521,25 @@ class SmoveClient
             $body = trim($response->body());
             $detail = $response->json('message') ?? ($body !== '' ? $body : (string) $response->status());
 
-            throw new RuntimeException('Smove החזירה שגיאה ('.$response->status().'): '.$detail);
+            throw $this->failure($response, 'Smove החזירה שגיאה ('.$response->status().'): '.$detail);
         }
 
         return (string) ($response->json('id') ?? $response->json('reference') ?? (string) now()->timestamp);
+    }
+
+    /**
+     * A failed response as an exception — SmoveUnavailableException when Smove
+     * isn't serving us now, so the caller may keep the request for later: its
+     * own errors (5xx), a refused key or a blocked server (401/403), too many
+     * requests, or the account's contacts quota (a 400, ErrContactsQuotaExceeded).
+     */
+    private function failure(Response $response, string $message): RuntimeException
+    {
+        $unavailable = $response->serverError()
+            || in_array($response->status(), [401, 403, 408, 429], true)
+            || str_contains($response->body(), 'QuotaExceeded');
+
+        return $unavailable ? new SmoveUnavailableException($message) : new RuntimeException($message);
     }
 
     private function assertConfigured(): void

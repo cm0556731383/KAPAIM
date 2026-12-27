@@ -26,30 +26,31 @@ class SmoveContactMatch
      * Looks each contact's email up in Smove.
      *
      * @param  array<int|string, array{name: string, email: ?string}>  $contacts
-     * @return array{matches: array<int|string, array>, error: ?string}
+     * @return array{matches: array<int|string, array>, unchecked: list<string>}
      *                                                                   matches: key of $contacts => ['email', 'contact_name',
      *                                                                   'smove_name', 'id', 'can_receive', 'on_list', 'shared_with'];
-     *                                                                   error: Smove couldn't be read — the caller should let the user retry.
-     *                                                                   No Smove connection → no matches, no error.
+     *                                                                   unchecked: Smove couldn't be read — the emails to save under
+     *                                                                   MailingMembership::deferring(), checked and joined once it's back.
+     *                                                                   No Smove connection → both empty.
      */
     public function find(array $contacts, ?int $exceptCustomerId = null): array
     {
         $emails = array_filter(array_map(fn ($c) => mb_strtolower(trim((string) ($c['email'] ?? ''))), $contacts));
 
         if ($emails === []) {
-            return ['matches' => [], 'error' => null];
+            return ['matches' => [], 'unchecked' => []];
         }
 
         $list = $this->import->smoveList();
 
         if ($list['state'] === 'off') {
-            return ['matches' => [], 'error' => null];
+            return ['matches' => [], 'unchecked' => []];
         }
 
-        $retry = 'לא ניתן לבדוק כרגע אם איש הקשר כבר קיים ב-Smove — נסי שוב בעוד רגע.';
+        $down = ['matches' => [], 'unchecked' => array_values($emails)];
 
         if ($list['state'] === 'error') {
-            return ['matches' => [], 'error' => $list['message'].' '.$retry];
+            return $down;
         }
 
         $smove = app(SmoveClient::class);
@@ -61,7 +62,7 @@ class SmoveContactMatch
             } catch (Throwable $e) {
                 report($e);
 
-                return ['matches' => [], 'error' => $retry];
+                return $down;
             }
 
             if ($found) {
@@ -77,7 +78,7 @@ class SmoveContactMatch
             }
         }
 
-        return ['matches' => $matches, 'error' => null];
+        return ['matches' => $matches, 'unchecked' => []];
     }
 
     /** Names of the customers (other than $exceptCustomerId) that already have a contact with this email. */

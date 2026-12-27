@@ -12,6 +12,7 @@ use App\Models\StatusDefinition;
 use App\Models\Subscription;
 use App\Services\ActivityLogger;
 use App\Services\CustomerImport;
+use App\Models\MailingMembership;
 use App\Services\SmoveContactMatch;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
@@ -102,11 +103,7 @@ class extends Component
             return;
         }
 
-        $matches = $this->findSmoveMatches($data['contacts']);
-
-        if ($matches === null) {
-            return;
-        }
+        ['matches' => $matches, 'unchecked' => $unchecked] = app(SmoveContactMatch::class)->find($data['contacts']);
 
         if ($matches !== []) {
             $this->smoveMatches = $matches;
@@ -114,7 +111,8 @@ class extends Component
             return;
         }
 
-        $this->saveCustomer($data, $activityLogger);
+        // Smove down: saved anyway, its contacts join Smove once it's back.
+        MailingMembership::deferring($unchecked, fn () => $this->saveCustomer($data, $activityLogger));
     }
 
     /** Step 2: the user approved — create the customer with those contacts linked to their Smove contacts. */
@@ -224,20 +222,6 @@ class extends Component
                 'is_accounting_contact' => (bool) ($c['is_accounting_contact'] ?? false),
             ], $this->newContacts),
         ];
-    }
-
-    /** row index => Smove match (SmoveContactMatch::find()), or null with the error shown so the user may retry. */
-    private function findSmoveMatches(array $contacts): ?array
-    {
-        $result = app(SmoveContactMatch::class)->find($contacts);
-
-        if ($result['error']) {
-            $this->customerError = $result['error'];
-
-            return null;
-        }
-
-        return $result['matches'];
     }
 
     /**

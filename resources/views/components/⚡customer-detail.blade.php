@@ -623,19 +623,14 @@ class extends Component
 
         $result = app(SmoveContactMatch::class)->find([$data], $this->customer->id);
 
-        if ($result['error']) {
-            $this->contactError = $result['error'];
-
-            return;
-        }
-
         if ($result['matches'] !== []) {
             $this->contactSmoveMatch = $result['matches'];
 
             return;
         }
 
-        $this->saveNewContact($data, $activityLogger);
+        // Smove down: saved anyway, joins Smove once it's back.
+        MailingMembership::deferring($result['unchecked'], fn () => $this->saveNewContact($data, $activityLogger));
     }
 
     /** The user approved: add the contact, linked to its Smove contact. */
@@ -692,10 +687,14 @@ class extends Component
 
         $this->contactError = null;
         $this->resetContactForm();
-        unset($this->contacts);
+        unset($this->contacts, $this->smovePendingEmails);
 
         $this->dispatch('close-modals');
-        $this->notifySuccess("איש קשר \"{$contact->name}\" נוסף בהצלחה".($links ? ' והותאם לאיש הקשר ב-Smove.' : '.'));
+        $this->notifySuccess("איש קשר \"{$contact->name}\" נוסף בהצלחה".match (true) {
+            $links !== [] => ' והותאם לאיש הקשר ב-Smove.',
+            \App\Models\SmovePendingSync::forEmail($contact->email) !== null => '. Smove לא זמין כרגע — איש הקשר יתווסף אליו אוטומטית כשיחזור לפעול.',
+            default => '.',
+        });
     }
 
     private function pushNewContact(Contact $contact): void
@@ -842,7 +841,7 @@ class extends Component
         $this->contactNameWarning = null;
         $this->contactSharedWith = [];
         $this->resetContactForm();
-        unset($this->contacts);
+        unset($this->contacts, $this->smovePendingEmails);
 
         if ($shared->isNotEmpty()) {
             $this->dispatch('close-modals');
@@ -930,7 +929,7 @@ class extends Component
             $this->resetContactForm();
         }
 
-        unset($this->contacts);
+        unset($this->contacts, $this->smovePendingEmails);
         unset($this->recentlyRemovedContacts);
 
         $this->notifySuccess("איש קשר \"{$name}\" הוסר.");
@@ -945,7 +944,7 @@ class extends Component
         $contact = Contact::onlyTrashed()->where('school_id', $this->customer->school_id)->findOrFail($id);
         $contact->restore($activityLogger);
 
-        unset($this->contacts);
+        unset($this->contacts, $this->smovePendingEmails);
         unset($this->recentlyRemovedContacts);
 
         $this->notifySuccess("איש קשר \"{$contact->name}\" שוחזר.");
@@ -1829,6 +1828,15 @@ class extends Component
         return $this->customer->contacts()->orderByDesc('is_primary')->orderBy('name')->get();
     }
 
+    /** Emails of this customer's contacts still waiting to join Smove (SmovePendingSync). */
+    #[Computed]
+    public function smovePendingEmails()
+    {
+        return \App\Models\SmovePendingSync::where('action', 'join')
+            ->whereIn('email', $this->contacts->map(fn (Contact $c) => mb_strtolower(trim((string) $c->email))))
+            ->pluck('email');
+    }
+
     /** FR-8.22 recovery panel — this customer's contacts removed in roughly the last 30 days. */
     #[Computed]
     public function recentlyRemovedContacts()
@@ -2228,7 +2236,7 @@ class extends Component
                                         @if ($contact->is_accounting_contact)<span class="badge badge-neutral">חשבונאי</span>@endif
                                         @php $contactDeals = $this->deals->whereNotIn('id', $this->contactExclusions->get($contact->id, collect())->all()); @endphp
                                         @if ($contactDeals->count() < $this->deals->count())<span class="badge badge-warning" title="{{ $contactDeals->map(fn ($d) => $d->itemsLabel())->implode(', ') ?: 'אף עסקה' }}">{{ $contactDeals->count() }} מתוך {{ $this->deals->count() }} עסקאות</span>@endif
-                                        @if ($contact->smove_contact_id)<span class="badge badge-success" title="נמצא ברשימת התפוצה ב־Smove (לפי כתובת הדוא״ל)">Smove</span>@endif
+                                        @if ($contact->smove_contact_id)<span class="badge badge-success" title="נמצא ברשימת התפוצה ב־Smove (לפי כתובת הדוא״ל)">Smove</span>@elseif ($this->smovePendingEmails->contains(mb_strtolower(trim((string) $contact->email))))<span class="badge badge-warning" title="יתווסף אוטומטית כש־Smove יחזור לפעול">ממתין ל־Smove</span>@endif
                                         <button type="button" class="btn btn-ghost btn-sm" wire:click="editContact({{ $contact->id }})">עריכה</button>
                                     </div>
                                 </div>
