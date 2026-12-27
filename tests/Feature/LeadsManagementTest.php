@@ -72,6 +72,30 @@ class LeadsManagementTest extends TestCase
         $this->assertSame('חדש', $lead->status->name);
     }
 
+    public function test_requested_programs_ticked_in_the_new_lead_window_are_saved_and_its_card_opens(): void
+    {
+        $program = Program::create(['name' => 'תוכנית לדוגמה', 'price' => 100, 'is_active' => true]);
+        $inactive = Program::create(['name' => 'תוכנית מושבתת', 'price' => 100, 'is_active' => false]);
+        $bundle = \App\Models\Bundle::create(['name' => 'מארז לדוגמה', 'price' => 900, 'is_subscription_type' => false, 'is_active' => true]);
+
+        $page = Livewire::actingAs($this->owner)->test('leads')
+            ->assertSee('תוכניות מבוקשות')
+            ->set('newEmail', 'contact@example.com')
+            ->set('newPhone', '050-1234567')
+            ->set('newItems', ["program:{$inactive->id}"])
+            ->call('addLead')
+            ->assertHasErrors('newItems.0');
+        $this->assertSame(0, Lead::count());
+
+        $page->set('newItems', ["program:{$program->id}", "bundle:{$bundle->id}"])
+            ->call('addLead')
+            ->assertHasNoErrors()
+            ->assertRedirect(route('lead-detail', Lead::sole()));
+
+        $this->assertSame([$program->id], Lead::sole()->interestedPrograms->modelKeys());
+        $this->assertSame([$bundle->id], Lead::sole()->interestedBundles->modelKeys());
+    }
+
     public function test_creating_a_lead_requires_email_and_phone(): void
     {
         Livewire::actingAs($this->owner)->test('leads')

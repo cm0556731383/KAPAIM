@@ -139,6 +139,12 @@ class extends Component
         $this->selectedStatusId = (string) $lead->status_id;
         $this->selectedSubStatus = (string) $lead->sub_status;
         $this->assignedUserId = (string) ($lead->assigned_user_id ?? '');
+
+        // Just created in the leads page's window, which opens this card.
+        $this->duplicateWarning = session('leadDuplicateWarning');
+        if ($created = session('leadCreated')) {
+            $this->notifySuccess($created);
+        }
     }
 
     /**

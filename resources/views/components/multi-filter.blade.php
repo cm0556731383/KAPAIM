@@ -28,7 +28,7 @@
     </button>
     <div class="multi-filter-panel" x-show="open" x-cloak x-transition.opacity.duration.100ms>
         @if ($searchable && $labels->isNotEmpty())
-            <input type="search" class="multi-filter-search" x-ref="search" x-model="q" placeholder="חיפוש..." aria-label="חיפוש ב{{ $label }}">
+            <input type="search" class="multi-filter-search" x-ref="search" x-model="q" x-on:keydown.enter.prevent placeholder="חיפוש..." aria-label="חיפוש ב{{ $label }}">
         @endif
         @if ($picked->isNotEmpty())
             <button type="button" class="multi-filter-clear" wire:click="$set('{{ $model }}', [])">ניקוי — {{ $allLabel }}</button>

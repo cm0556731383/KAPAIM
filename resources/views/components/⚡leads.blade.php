@@ -36,6 +36,8 @@ class extends Component
     public string $newPhone = '';
     public string $newSourceId = '';
     public string $newNotes = '';
+    /** Requested programs/bundles ticked in the window — "program:{id}" / "bundle:{id}". */
+    public array $newItems = [];
 
     /**
      * Business-rule error (FR-7.25 "הודעת שגיאה עסקית") — e.g. blocking a
@@ -89,8 +91,14 @@ class extends Component
             'newSchoolPhone' => ['nullable', 'string', 'max:50', new \App\Rules\Phone],
             'newSourceId' => ['nullable', 'exists:lead_sources,id'],
             'newNotes' => ['nullable', 'string'],
+            'newItems' => ['array'],
+            'newItems.*' => [\Illuminate\Validation\Rule::in([
+                ...$this->programs->map(fn ($p) => "program:{$p->id}"),
+                ...$this->bundles->map(fn ($b) => "bundle:{$b->id}"),
+            ])],
         ], [
             'newSchoolName.required_with' => 'כדי לשמור שם איש קשר יש למלא גם שם בית ספר.',
+            'newItems.*.in' => 'אחת התוכניות שנבחרו כבר לא פעילה — יש לבחור מחדש מהרשימה.',
         ], [
             'newEmail' => 'דוא"ל',
             'newPhone' => 'טלפון',
@@ -126,9 +134,10 @@ class extends Component
                 ], $activityLogger);
 
                 $this->addNewLeadContact($lead, $activityLogger);
+                $this->attachNewLeadItems($lead, $activityLogger);
                 $lead->joinPrimaryMailingList();
 
-                $this->reset(['newContactName', 'newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
+                $this->reset(['newContactName', 'newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes', 'newItems']);
                 $this->dispatch('close-modals');
                 $this->redirect(route('lead-detail', $lead), navigate: false);
 
@@ -157,8 +166,9 @@ class extends Component
 
                 if ($fuzzySchool) {
                     $this->duplicateWarning = "כפילות אפשרית: קיים כבר בית ספר בשם דומה — \"{$fuzzySchool->name}\". נא לוודא שאין כפילות לפני יצירת ליד חדש.";
-                    // FR-7.23 — non-blocking, doesn't stop lead creation below.
-                    $this->notifyInfo($this->duplicateWarning);
+                    // FR-7.23 — non-blocking, doesn't stop lead creation below;
+                    // pops up on the new lead's card, which opens next.
+                    session()->flash('leadDuplicateWarning', $this->duplicateWarning);
                 }
 
                 $school = School::create(['name' => $schoolName, 'phone' => $schoolPhone]);
@@ -183,6 +193,7 @@ class extends Component
         $school?->fillContactDetailsIfBlank($lead->email, $lead->phone);
 
         $this->addNewLeadContact($lead, $activityLogger);
+        $this->attachNewLeadItems($lead, $activityLogger);
 
         // FR-1.17 — stub, see Lead::joinPrimaryMailingList() (stage 10).
         $lead->joinPrimaryMailingList();
@@ -192,11 +203,29 @@ class extends Component
             'school_id' => $school?->id,
         ]);
 
-        $this->reset(['newContactName', 'newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
-        unset($this->leads);
+        $this->reset(['newContactName', 'newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes', 'newItems']);
 
+        session()->flash('leadCreated', 'ליד חדש נוצר בהצלחה.');
         $this->dispatch('close-modals');
-        $this->notifySuccess('ליד חדש נוצר בהצלחה.');
+        $this->redirect(route('lead-detail', $lead), navigate: false);
+    }
+
+    /** The programs/bundles ticked in the new-lead window, saved as the lead's interests. */
+    private function attachNewLeadItems(Lead $lead, ActivityLogger $activityLogger): void
+    {
+        $programs = $this->programs->whereIn('id', $this->filterItemIds('program:', $this->newItems));
+        $bundles = $this->bundles->whereIn('id', $this->filterItemIds('bundle:', $this->newItems));
+
+        $lead->interestedPrograms()->syncWithoutDetaching($programs->modelKeys());
+        $lead->interestedBundles()->syncWithoutDetaching($bundles->modelKeys());
+
+        foreach ($programs as $program) {
+            $activityLogger->log('lead.program_interest_added', "התעניינות בתוכנית \"{$program->name}\" נוספה לליד #{$lead->id}", ['lead_id' => $lead->id]);
+        }
+
+        foreach ($bundles as $bundle) {
+            $activityLogger->log('lead.bundle_interest_added', "התעניינות במארז \"{$bundle->name}\" נוספה לליד #{$lead->id}", ['lead_id' => $lead->id]);
+        }
     }
 
     /**
@@ -248,7 +277,7 @@ class extends Component
             $this->notifyInfo('הפנייה נרשמה בכרטיס הלקוחה ולא נפתח ליד.');
         }
 
-        $this->reset(['newContactName', 'newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes']);
+        $this->reset(['newContactName', 'newSchoolName', 'newSchoolPhone', 'newEmail', 'newPhone', 'newSourceId', 'newNotes', 'newItems']);
     }
 
     #[Computed]
@@ -296,10 +325,10 @@ class extends Component
             ->get();
     }
 
-    /** The ids of the ticked filterItems with this prefix ("program:" / "bundle:"). */
-    private function filterItemIds(string $prefix): array
+    /** The ids of the ticked items (the list's filter by default) with this prefix ("program:" / "bundle:"). */
+    private function filterItemIds(string $prefix, ?array $items = null): array
     {
-        return collect($this->filterItems)
+        return collect($items ?? $this->filterItems)
             ->filter(fn ($item) => str_starts_with((string) $item, $prefix))
             ->map(fn ($item) => (int) substr($item, strlen($prefix)))
             ->values()->all();
@@ -383,6 +412,14 @@ class extends Component
                             <option value="{{ $source->id }}">{{ $source->name }}</option>
                         @endforeach
                     </select>
+                </div>
+                <div>
+                    <x-multi-filter model="newItems" label="תוכניות מבוקשות" all-label="ללא" :selected="$newItems"
+                        :groups="[
+                            'תוכניות' => $this->programs->mapWithKeys(fn ($p) => ['program:'.$p->id => $p->name])->all(),
+                            'מארזים' => $this->bundles->mapWithKeys(fn ($b) => ['bundle:'.$b->id => $b->name])->all(),
+                        ]" />
+                    @error('newItems.*') <div style="color: var(--color-error); font-size: var(--fs-caption); margin-top: 4px;">{{ $message }}</div> @enderror
                 </div>
                 <div class="full">
                     <label for="newNotes">הערות</label>

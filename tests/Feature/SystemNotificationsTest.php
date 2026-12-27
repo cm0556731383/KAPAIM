@@ -68,10 +68,14 @@ class SystemNotificationsTest extends TestCase
             ->set('newEmail', 'contact@example.com')
             ->set('newPhone', '050-1234567')
             ->call('addLead')
+            ->assertRedirect(route('lead-detail', \App\Models\Lead::sole()));
+
+        // Shown on the new lead's card, which opens next.
+        Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => \App\Models\Lead::sole()])
             ->assertDispatched('notify', type: 'success', message: 'ליד חדש נוצר בהצלחה.');
     }
 
-    public function test_a_fuzzy_duplicate_school_name_dispatches_an_info_notification(): void
+    public function test_a_fuzzy_duplicate_school_name_dispatches_a_warning_on_the_new_leads_card(): void
     {
         School::create(['name' => 'בית ספר יובלים']);
 
@@ -80,7 +84,10 @@ class SystemNotificationsTest extends TestCase
             ->set('newPhone', '050-9999999')
             ->set('newSchoolName', 'בית ספר יובלימ') // one-character typo → fuzzy match
             ->call('addLead')
-            ->assertDispatched('notify', type: 'info');
+            ->assertRedirect();
+
+        Livewire::actingAs($this->owner)->test('lead-detail', ['lead' => \App\Models\Lead::sole()])
+            ->assertDispatched('notify', type: 'warning');
     }
 
     public function test_changing_a_deal_status_dispatches_a_success_notification(): void

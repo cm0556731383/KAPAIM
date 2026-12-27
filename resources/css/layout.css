@@ -104,6 +104,8 @@ section > .section-head p { margin: 2px 0 0; color: var(--color-text-secondary);
   position: absolute; top: calc(100% + 4px); inset-inline-start: 0; z-index: 30; min-width: 100%; max-height: 320px; overflow: auto;
   background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 12px; box-shadow: var(--shadow-card-hover); padding: 6px;
 }
+/* Inside a window the list pushes the form down instead of being cut off by its edge. */
+.modal-panel .multi-filter-panel { position: static; margin-top: 4px; max-height: 240px; }
 .filter-row .multi-filter-item, .multi-filter-item {
   display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 10px; border-radius: 8px;
   font-weight: 400; color: var(--color-text-primary); cursor: pointer; white-space: nowrap;
