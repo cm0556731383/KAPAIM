@@ -7,6 +7,7 @@ use App\Models\Contact;
 use App\Models\Customer;
 use App\Models\Deal;
 use App\Models\Document;
+use App\Models\ExternalIntegrationSetting;
 use App\Models\DocumentTemplate;
 use App\Models\Lead;
 use App\Models\LeadInteraction;
@@ -20,6 +21,7 @@ use App\Services\Integrations\ExternalOperationRunner;
 use App\Services\Integrations\SmoveClient;
 use App\Services\Integrations\SummitClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -304,7 +306,71 @@ class ReturningCustomerLeadTest extends TestCase
         Document::generateForLead($lead->fresh(), $this->createTemplate('quote'), Program::create(['name' => 'x', 'price' => 1, 'is_premium' => false, 'is_subscription_type' => false, 'is_active' => true]), null);
     }
 
+    public function test_contacts_added_on_the_lead_join_smove_when_it_joins_the_customer(): void
+    {
+        $customer = $this->createCustomer();
+        $lead = $this->openReturningLead($customer);
+        $this->addLeadContact($lead, 'new@example.com');
+        $this->addLeadContact($lead, 'known@example.com');
+        $this->addLeadContact($lead, 'books@example.com', accounting: true);
+        $this->fakeSmove(list: [['id' => 7, 'email' => 'known@example.com', 'canReceiveEmails' => true]]);
+
+        $this->assertSame([], $this->smoveJoins());
+
+        $lead->convertToCustomer(app(ActivityLogger::class));
+
+        // The lead's own address (now a nameless contact) joins too; one already on the list is only linked.
+        $this->assertEqualsCanonicalizing(['new@example.com', 'camp@example.com'], $this->smoveJoins());
+        $this->assertSame(42, (int) Contact::where('email', 'new@example.com')->value('smove_contact_id'));
+        $this->assertSame(7, (int) Contact::where('email', 'known@example.com')->value('smove_contact_id'));
+        $this->assertNull(Contact::where('email', 'books@example.com')->value('smove_contact_id'));
+    }
+
+    public function test_an_unreachable_smove_never_stops_the_lead_from_joining_and_its_contact_waits_for_it(): void
+    {
+        $customer = $this->createCustomer();
+        $lead = $this->openReturningLead($customer, 'regular@example.com', '050-1111111');
+        $this->addLeadContact($lead, 'new@example.com');
+        $this->fakeSmove(status: 500);
+
+        $lead->convertToCustomer(app(ActivityLogger::class));
+
+        $this->assertNotNull($lead->fresh()->converted_at);
+        $this->assertSame($customer->id, Contact::where('email', 'new@example.com')->value('customer_id'));
+        $this->assertSame([], $this->smoveJoins());
+        $this->assertTrue(\App\Models\SmovePendingSync::forEmail('new@example.com')->unchecked);
+    }
+
     // ----- helpers -----
+
+    private function addLeadContact(Lead $lead, string $email, bool $accounting = false): Contact
+    {
+        return Contact::create([
+            'school_id' => $lead->school_id, 'lead_id' => $lead->id, 'name' => "איש קשר {$email}",
+            'email' => $email, 'is_accounting_contact' => $accounting,
+        ]);
+    }
+
+    private function fakeSmove(array $list = [], int $status = 200): void
+    {
+        ExternalIntegrationSetting::updateOrCreate(['system' => 'smove'], ['is_active' => true, 'settings' => ['api_key' => 'x', 'list_id' => 111]]);
+
+        Http::fake(function ($request) use ($list, $status) {
+            if ($request->method() !== 'GET') {
+                return Http::response(['id' => 42], $status);
+            }
+
+            $email = $request->data()['q.email.like'] ?? null;
+
+            return Http::response(str_contains($request->url(), '/Lists/') ? $list : array_values(array_filter($list, fn ($c) => $c['email'] === $email)), $status);
+        });
+    }
+
+    private function smoveJoins(): array
+    {
+        return Http::recorded(fn ($request) => $request->method() === 'POST' && str_contains($request->url(), '/Contacts'))
+            ->map(fn ($pair) => mb_strtolower($pair[0]->data()['email']))->values()->all();
+    }
 
     public function test_the_returning_lead_card_warns_about_a_program_the_customer_already_bought(): void
     {

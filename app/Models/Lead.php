@@ -528,12 +528,13 @@ class Lead extends Model
         $added = $this->newDataForCustomer();
         $newContacts = $this->contactsNewToCustomer(Contact::where('customer_id', $customer->id)->get());
         $newContacts->each(fn (Contact $contact) => $contact->update(['customer_id' => $customer->id]));
+        $joinedIds = $newContacts->pluck('id')->all();
 
         if (collect($added)->contains(fn (string $line) => ! str_starts_with($line, 'איש קשר'))) {
             $email = collect($added)->contains(fn ($l) => str_starts_with($l, 'דוא"ל')) ? $this->email : null;
             $phone = collect($added)->contains(fn ($l) => str_starts_with($l, 'טלפון')) ? $this->phone : null;
 
-            Contact::create([
+            $joinedIds[] = Contact::create([
                 'school_id' => $this->school_id,
                 'customer_id' => $customer->id,
                 'lead_id' => $this->id,
@@ -541,10 +542,14 @@ class Lead extends Model
                 'email' => $email,
                 'phone' => $phone,
                 'is_primary' => false,
-            ]);
+            ])->id;
         }
 
         $this->update(['converted_at' => now()]);
+
+        // On Smove too, like a contact added on the customer card — once
+        // everything is saved, so a slow or failing Smove never holds it up.
+        DB::afterCommit(fn () => MailingMembership::syncJoinedContacts($customer, $joinedIds));
 
         $activityLogger->log('lead.converted', "ליד #{$this->id} צורף לכרטיס הלקוחה הקיימת #{$customer->id}".($added ? ' — נוספו: '.implode('; ', $added) : ''), [
             'lead_id' => $this->id, 'customer_id' => $customer->id, 'school_id' => $this->school_id,
