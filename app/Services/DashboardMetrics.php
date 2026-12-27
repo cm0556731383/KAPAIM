@@ -164,8 +164,10 @@ class DashboardMetrics
      */
     public function balanceRows(): Collection
     {
-        $tasks = Task::where('task_type', DealTasks::COLLECTION)->where('status', Task::STATUS_OPEN)
-            ->get(['id', 'deal_id', 'due_at'])->keyBy('deal_id');
+        $tasks = Task::where('task_type', DealTasks::COLLECTION)
+            // One marked "טופל" leaves the lists, but the money is still owed.
+            ->where(fn (Builder $q) => $q->where('status', Task::STATUS_OPEN)->orWhereNotNull('handled_at'))
+            ->get(['id', 'deal_id', 'due_at', 'status'])->keyBy('deal_id');
 
         $checkDealIds = Payment::whereHas('paymentMethod', fn (Builder $q) => $q->where('type', 'check'))
             ->whereNull('cleared_date')->pluck('deal_id');
@@ -206,6 +208,7 @@ class DashboardMetrics
                     'checks' => $checks,
                     'standing' => $standing,
                     'dueAt' => $task?->due_at,
+                    'taskId' => $task && ! $task->isDone() ? $task->id : null,
                 ];
             })
             ->filter(fn (array $row) => $row['overdue'] + $row['upcoming'] + $row['checks'] + $row['standing'] > 0.004)
@@ -499,6 +502,7 @@ class DashboardMetrics
         if ($user->hasPermission('customers', 'view')) {
             Task::where('task_type', \App\Console\Commands\LinkSmoveContacts::TASK_TYPE)
                 ->where('status', Task::STATUS_OPEN)
+                ->notSnoozed()
                 ->with('customer.school')
                 ->get()
                 ->filter(fn (Task $task) => $task->customer !== null)
@@ -509,6 +513,7 @@ class DashboardMetrics
                     'url' => route('customer-detail', $task->customer),
                     'level' => 'warning',
                     'dismissible' => false,
+                    'postpone' => 'task:'.$task->id,
                 ]));
         }
 
@@ -585,6 +590,7 @@ class DashboardMetrics
                     $row = $dealRow($r['deal'], $amount, $r['deal']->itemsLabel().' · '.implode(', ', $parts),
                         $r['overdue'] > 0 ? 'באיחור' : null, $r['overdue'] > 0 ? 'badge-error' : null);
                     $row['date'] = $r['dueAt'];
+                    $row['postpone'] = $r['taskId'] ? 'task:'.$r['taskId'] : null;
 
                     return $row;
                 })->filter(fn ($row) => $row['amount'] > 0.004)->values();
@@ -599,6 +605,7 @@ class DashboardMetrics
                         'sub' => (DealTasks::TITLES[$t->task_type] ?? $t->title).($t->deal ? ' · '.$t->deal->itemsLabel() : ''),
                         'amount' => null,
                         'date' => $t->due_at,
+                        'postpone' => 'task:'.$t->id,
                         'url' => match (true) {
                             $t->deal !== null => route('deal-detail', $t->deal),
                             $t->customer !== null => route('customer-detail', $t->customer),
@@ -660,6 +667,7 @@ class DashboardMetrics
                         'sub' => 'Follow Up',
                         'amount' => null,
                         'date' => $f->next_at,
+                        'postpone' => 'followup:'.$f->id,
                         'url' => route('lead-detail', $f->lead),
                         'badge' => Carbon::parse($f->next_at)->startOfDay()->lt(Carbon::today()) ? 'באיחור' : 'היום',
                         'badgeClass' => Carbon::parse($f->next_at)->startOfDay()->lt(Carbon::today()) ? 'badge-error' : 'badge-warning',

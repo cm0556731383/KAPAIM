@@ -29,6 +29,8 @@ class ProcessCollectionTasks extends Command
         Task::where('task_type', self::TASK_TYPE)
             ->where('status', Task::STATUS_OPEN)
             ->where('created_at', '<=', now()->subDays(7))
+            // Postponed: its week starts on the date it was put off to.
+            ->where(fn ($q) => $q->whereNull('snoozed_until')->orWhereDate('snoozed_until', '<=', today()->subDays(7)))
             ->with('deal')
             ->get()
             ->filter(fn (Task $task) => $task->deal !== null)

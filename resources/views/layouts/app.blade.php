@@ -264,6 +264,10 @@
     </main>
 </div>
 
+@auth
+    <livewire:postpone-task />
+@endauth
+
 {{-- Back to top: appears once the page is scrolled down, on every screen using this layout. --}}
 <button
     type="button"

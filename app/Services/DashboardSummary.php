@@ -136,7 +136,8 @@ class DashboardSummary
      * contributes when the user holds the permission that section's own
      * screen requires, and every query only ever selects still-open state
      * (FR-2.16's "פריט שהושלם נעלם מהרשימה" falls out naturally, never a
-     * separate hide flag).
+     * separate hide flag) — except an item put off to a later date, which
+     * comes back then (TaskPostponer; 'postpone' names the item to it).
      */
     public function attentionItems(User $user): Collection
     {
@@ -234,6 +235,8 @@ class DashboardSummary
                     'badge' => $badge['badge'],
                     'badgeClass' => $badge['badgeClass'],
                     'url' => route('lead-detail', $lead),
+                    'postpone' => 'followup:'.$followUp->id,
+                    'date' => $followUp->next_at,
                 ];
             })
             ->values();
@@ -253,6 +256,7 @@ class DashboardSummary
             ->when(! $canSeeLeads, fn (Builder $q) => $q->whereNotNull('customer_id'))
             ->when(! $canSeeCustomers, fn (Builder $q) => $q->whereNull('customer_id'))
             ->where('status', \App\Models\Task::STATUS_OPEN)
+            ->notSnoozed()
             ->where('user_id', $user->id)
             ->whereNotNull('due_at')
             ->where('due_at', '<=', Carbon::tomorrow()->endOfDay())
@@ -271,6 +275,8 @@ class DashboardSummary
                     'badge' => $badge['badge'],
                     'badgeClass' => $badge['badgeClass'],
                     'url' => $task->customer ? route('customer-detail', $task->customer) : ($task->lead ? route('lead-detail', $task->lead) : route('leads')),
+                    'postpone' => 'task:'.$task->id,
+                    'date' => $task->due_at,
                 ];
             })
             ->values();
@@ -293,6 +299,8 @@ class DashboardSummary
                 'badge' => 'לשליחה',
                 'badgeClass' => 'badge-primary',
                 'url' => route('deal-detail', $task->deal),
+                'postpone' => 'task:'.$task->id,
+                'date' => $task->due_at,
             ])
             ->values();
     }
@@ -318,6 +326,8 @@ class DashboardSummary
                     'badge' => $overdue ? 'באיחור' : 'לגבייה',
                     'badgeClass' => $overdue ? 'badge-error' : 'badge-warning',
                     'url' => route('deal-detail', $task->deal),
+                    'postpone' => 'task:'.$task->id,
+                    'date' => $task->due_at,
                 ];
             })
             ->values();
@@ -331,6 +341,7 @@ class DashboardSummary
         }
 
         return $this->paidDeals()
+            ->whereNotIn('id', TaskPostponer::hiddenIds('receipt'))
             ->get()
             ->filter(function (Deal $deal) {
                 $invoice = $deal->issuedInvoice();
@@ -343,6 +354,7 @@ class DashboardSummary
                 'badge' => 'לביצוע',
                 'badgeClass' => 'badge-info',
                 'url' => route('deal-detail', $deal),
+                'postpone' => 'receipt:'.$deal->id,
             ])
             ->values();
     }
@@ -365,6 +377,8 @@ class DashboardSummary
                 'badge' => 'לשליחה',
                 'badgeClass' => 'badge-primary',
                 'url' => route('customer-detail', ['customer' => $task->deal->customer, 'tab' => 'materials']),
+                'postpone' => 'task:'.$task->id,
+                'date' => $task->due_at,
             ])
             ->values();
     }
@@ -384,6 +398,7 @@ class DashboardSummary
         return MaterialDelivery::whereNotNull('sent_at')
             ->whereNull('acknowledged_at')
             ->whereNull('handled_at')
+            ->whereNotIn('id', TaskPostponer::hiddenIds('materials'))
             ->with(['customer.school', 'program'])
             ->orderBy('sent_at')
             ->get()
@@ -395,6 +410,7 @@ class DashboardSummary
                 'badge' => 'ממתין לאישור',
                 'badgeClass' => 'badge-warning',
                 'url' => route('customer-detail', ['customer' => $delivery->customer, 'tab' => 'materials']),
+                'postpone' => 'materials:'.$delivery->id,
             ])
             ->values();
     }
@@ -441,6 +457,7 @@ class DashboardSummary
 
         return Task::where('task_type', \App\Console\Commands\LinkSmoveContacts::TASK_TYPE)
             ->where('status', Task::STATUS_OPEN)
+            ->notSnoozed()
             ->with('customer.school')
             ->orderBy('id')
             ->get()
@@ -451,6 +468,8 @@ class DashboardSummary
                 'badge' => 'לבדיקה',
                 'badgeClass' => 'badge-warning',
                 'url' => route('customer-detail', $task->customer),
+                'postpone' => 'task:'.$task->id,
+                'date' => $task->due_at,
             ])
             ->values();
     }
@@ -484,8 +503,9 @@ class DashboardSummary
     /** Every deal with a currently-open collection task (mirrors ⚡collections.blade.php's totalOutstanding). */
     private function dealsWithOpenCollectionTasks(): Collection
     {
+        // One marked "טופל" leaves the lists, but the money is still owed.
         return Task::where('task_type', 'collection')
-            ->where('status', \App\Models\Task::STATUS_OPEN)
+            ->where(fn (Builder $q) => $q->where('status', Task::STATUS_OPEN)->orWhereNotNull('handled_at'))
             ->with('deal')
             ->get()
             ->map(fn (Task $task) => $task->deal)
@@ -499,6 +519,7 @@ class DashboardSummary
     {
         return Task::where('task_type', $type)
             ->where('status', Task::STATUS_OPEN)
+            ->notSnoozed()
             ->with('deal.customer.school')
             ->orderBy('id')
             ->get()

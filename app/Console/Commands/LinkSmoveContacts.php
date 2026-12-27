@@ -115,7 +115,19 @@ class LinkSmoveContacts extends Command
             ->whereNotIn('customer_id', $missing->keys()->all())
             ->get()->each->markDone();
 
+        // All found: a contact that goes missing later is a new task.
+        Task::where('task_type', self::TASK_TYPE)->whereNotNull('handled_at')
+            ->whereNotIn('customer_id', $missing->keys()->all())->update(['handled_at' => null]);
+
         foreach ($missing as $customerId => $contacts) {
+            // Marked "טופל" for these very contacts: only a further missing one opens a task.
+            $handled = Task::where('task_type', self::TASK_TYPE)->whereNotNull('handled_at')
+                ->where('customer_id', $customerId)->pluck('description')->implode("\n");
+
+            if ($handled !== '' && $contacts->every(fn (Contact $c) => str_contains($handled, ' — '.$c->email.': '))) {
+                continue;
+            }
+
             $customer = Customer::with('lead', 'school')->find($customerId);
             $description = "אנשי הקשר האלה לא נמצאו ברשימת התפוצה ב-Smove בבדיקה הלילית:\n"
                 .$contacts->map(fn (Contact $c) => '• '.($c->name ?: 'ללא שם').' — '.$c->email.': '.$client->whyNotOnList($c->email))->implode("\n");

@@ -4,10 +4,12 @@ namespace App\Models;
 
 use App\Services\ActivityLogger;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 
 /**
  * Personal reminder, on a lead (FR-1.12) or a customer; shown on the home
@@ -25,7 +27,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  */
 #[Fillable([
     'user_id', 'lead_id', 'customer_id', 'deal_id', 'task_type', 'status',
-    'title', 'description', 'due_at', 'completed_at', 'reminder_sent_at',
+    'title', 'description', 'due_at', 'snoozed_until', 'handled_at', 'completed_at', 'reminder_sent_at',
 ])]
 class Task extends Model
 {
@@ -50,10 +52,42 @@ class Task extends Model
         }
     }
 
+    protected static function booted(): void
+    {
+        // A date set by editing the task replaces an earlier postponement.
+        static::updating(function (Task $task) {
+            if ($task->isDirty('due_at') && ! $task->isDirty('snoozed_until')) {
+                $task->snoozed_until = null;
+            }
+        });
+    }
+
+    /** "טופל" by a user: done, and the system doesn't open it again while its reason stands (DealTasks, LinkSmoveContacts). */
+    public function markHandled(): void
+    {
+        $this->markDone();
+        $this->update(['handled_at' => now()]);
+    }
+
+    /** Put off to $date: off the lists until then, with a new morning email that day (App\Services\TaskPostponer). */
+    public function postponeTo(Carbon $date): void
+    {
+        $this->update(['due_at' => $date, 'snoozed_until' => $date]
+            + ($date->isAfter(today()) ? ['reminder_sent_at' => null] : []));
+    }
+
+    /** Not put off past today. */
+    public function scopeNotSnoozed(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q->whereNull('snoozed_until')->orWhereDate('snoozed_until', '<=', today()));
+    }
+
     protected function casts(): array
     {
         return [
             'due_at' => 'datetime',
+            'snoozed_until' => 'date',
+            'handled_at' => 'datetime',
             'completed_at' => 'datetime',
             'reminder_sent_at' => 'datetime',
         ];

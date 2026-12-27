@@ -64,18 +64,21 @@ class DealTasks
         Deal::query()->orderBy('id')->pluck('id')->each(fn (int $id) => self::sync(Deal::find($id)));
     }
 
-    /** Opens one task of $type for the deal when $needed, closes every open one otherwise. */
+    /** Opens one task of $type for the deal when $needed (unless a user marked it handled), closes every open one otherwise. */
     public static function keep(Deal $deal, string $type, bool $needed): void
     {
         $open = Task::where('deal_id', $deal->id)->where('task_type', $type)->where('status', Task::STATUS_OPEN)->get();
 
         if (! $needed) {
             $open->each->markDone();
+            // The step is behind us: if it's ever due again, that's a new task.
+            Task::where('deal_id', $deal->id)->where('task_type', $type)->whereNotNull('handled_at')->update(['handled_at' => null]);
 
             return;
         }
 
-        if ($open->isEmpty()) {
+        // Marked "טופל" by a user: not opened again.
+        if ($open->isEmpty() && ! Task::where('deal_id', $deal->id)->where('task_type', $type)->whereNotNull('handled_at')->exists()) {
             self::open($deal, $type);
         }
     }

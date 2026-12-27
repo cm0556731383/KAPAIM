@@ -241,6 +241,23 @@ class DashboardSummaryTest extends TestCase
         $this->assertSame('לביצוע', $match['badge']);
     }
 
+    public function test_an_awaiting_receipt_item_can_be_put_off_to_another_date(): void
+    {
+        $deal = $this->fullyPaidDealWithInvoice(agreedAmount: 500);
+        $keys = fn () => $this->dashboard->attentionItems($this->owner)->pluck('postpone');
+        $this->assertContains('receipt:'.$deal->id, $keys());
+
+        app(\App\Services\TaskPostponer::class)->postpone($this->owner, 'receipt:'.$deal->id, Carbon::tomorrow());
+        $this->assertNotContains('receipt:'.$deal->id, $keys());
+
+        Carbon::setTestNow(now()->addDay());
+        $this->assertContains('receipt:'.$deal->id, $keys());
+
+        app(\App\Services\TaskPostponer::class)->handle($this->owner, 'receipt:'.$deal->id);
+        Carbon::setTestNow(now()->addMonth());
+        $this->assertNotContains('receipt:'.$deal->id, $keys());
+    }
+
     public function test_a_fully_paid_deal_with_materials_already_sent_never_appears(): void
     {
         $deal = $this->fullyPaidDealWithInvoice(agreedAmount: 300, schoolName: 'בית ספר עם חומרים');

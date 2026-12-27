@@ -775,3 +775,22 @@ td.mono { display: table-cell; }
   .dash-cols { grid-template-columns: 1fr; }
   .program-row { grid-template-columns: 1fr; gap: 6px; }
 }
+
+/* Postponing a task: the icon beside it and its small window (⚡postpone-task). */
+.postpone-btn { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 32px; height: 32px; padding: 0; border: none; border-radius: var(--radius-pill); background: transparent; color: var(--color-text-secondary); cursor: pointer; }
+.postpone-btn svg { width: 18px; height: 18px; }
+.postpone-btn:hover { background: var(--color-border); color: var(--color-primary); }
+.postpone-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.postpone-row { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--color-border); }
+.postpone-row:last-child { border-bottom: none; }
+.postpone-row > .list-item { flex: 1; min-width: 0; border-bottom: none; }
+.drill-line { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--color-border); }
+.drill-line > .drill-row { flex: 1; min-width: 0; border-top: none; }
+.postpone-overlay { z-index: 110; }
+.postpone-panel { max-width: 380px; }
+.postpone-title { margin: 0 0 var(--sp-md); font-weight: 600; }
+.postpone-tomorrow, .postpone-handled { width: 100%; justify-content: center; }
+.postpone-handled { margin-top: var(--sp-lg); }
+.postpone-date { margin-top: var(--sp-md); }
+.postpone-date > div { display: flex; gap: var(--sp-sm); }
+.postpone-date input { flex: 1; min-width: 0; }

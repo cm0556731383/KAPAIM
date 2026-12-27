@@ -3,6 +3,7 @@
 use App\Models\ExternalOperation;
 use App\Services\DashboardMetrics;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\On;
 use Livewire\Component;
 
 /**
@@ -12,6 +13,10 @@ use Livewire\Component;
  */
 new class extends Component
 {
+    /** A task was put off in ⚡postpone-task's window: rendering again reads the lists anew. */
+    #[On('task-postponed')]
+    public function refreshTasks(): void {}
+
     #[Computed]
     public function alerts()
     {
@@ -53,6 +58,9 @@ new class extends Component
                     <span class="bell-item-label">{{ $alert['label'] }}</span>
                     @if ($alert['subtitle'])<span class="bell-item-sub">{{ $alert['subtitle'] }}</span>@endif
                 </a>
+                @isset($alert['postpone'])
+                    <x-postpone-button :item="$alert['postpone']" :title="$alert['label']" />
+                @endisset
                 @if ($alert['dismissible'])
                     <button type="button" class="btn btn-ghost btn-sm" wire:click="dismiss('{{ $alert['key'] }}')">טופל</button>
                 @endif

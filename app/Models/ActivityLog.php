@@ -156,6 +156,8 @@ class ActivityLog extends Model
         'task.cancelled' => 'ביטול משימה',
         'task.completed' => 'משימה הושלמה',
         'task.created' => 'משימה חדשה',
+        'task.handled' => 'משימה סומנה כטופלה',
+        'task.postponed' => 'דחיית משימה',
         'task.restored' => 'שחזור משימה',
         'task.updated' => 'עדכון משימה',
         'user.created' => 'משתמשת חדשה',

@@ -49,6 +49,7 @@ class SendTaskReminders extends Command
 
         $tasks = Task::where('status', Task::STATUS_OPEN)
             ->whereNull('reminder_sent_at')
+            ->notSnoozed()
             ->where(fn ($q) => $q
                 ->where(fn ($r) => $r->where('task_type', 'reminder')
                     ->whereDate('due_at', '>=', today()->isSunday() ? today()->subDays(2) : today())

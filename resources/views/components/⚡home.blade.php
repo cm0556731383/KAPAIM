@@ -10,6 +10,7 @@ use App\Services\Integrations\ExternalOperationRunner;
 use App\Services\Integrations\SummitClient;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -26,6 +27,10 @@ new
 class extends Component
 {
     use Notifies;
+
+    /** A task was put off in ⚡postpone-task's window: rendering again reads the lists anew. */
+    #[On('task-postponed')]
+    public function refreshTasks(): void {}
 
     /** Without the dashboard's view permission, land on the first page this user may open. */
     public function mount()
@@ -511,6 +516,7 @@ class extends Component
         <div class="card dash-tasks">
             <h3>ממתין לטיפול <span class="count-pill ltr-num">{{ $this->attentionItems->count() }}</span></h3>
             @forelse ($this->attentionItems as $item)
+                <div class="postpone-row" wire:key="item-{{ $item['postpone'] ?? $loop->index }}">
                 <a class="list-item attention-item {{ $item['badgeClass'] }}-mark" href="{{ $item['url'] }}" style="text-decoration:none; color:inherit">
                     <div>
                         <div>{{ $item['label'] }}</div>
@@ -518,6 +524,10 @@ class extends Component
                     </div>
                     <span class="badge {{ $item['badgeClass'] }}">{{ $item['badge'] }}</span>
                 </a>
+                @isset($item['postpone'])
+                    <x-postpone-button :item="$item['postpone']" :title="$item['label']" :date="$item['date'] ?? null" />
+                @endisset
+                </div>
             @empty
                 <div class="empty-state">אין כרגע משימות פתוחות.</div>
             @endforelse
@@ -597,6 +607,7 @@ class extends Component
                 </div>
                 <div class="drill-rows">
                     @forelse ($drill['rows'] as $row)
+                        <div class="drill-line">
                         <a href="{{ $row['url'] }}" class="drill-row">
                             <span class="drill-main">
                                 <span class="drill-label">{{ $row['label'] }}</span>
@@ -606,6 +617,10 @@ class extends Component
                             @if ($row['badge'])<span class="badge {{ $row['badgeClass'] }}">{{ $row['badge'] }}</span>@endif
                             @if ($row['amount'] !== null)<span class="drill-amount ltr-num">{{ $fmt($row['amount']) }}</span>@endif
                         </a>
+                        @isset($row['postpone'])
+                            <x-postpone-button :item="$row['postpone']" :title="$row['label'].($row['sub'] ? ' — '.$row['sub'] : '')" :date="$row['date']" />
+                        @endisset
+                        </div>
                     @empty
                         <div class="empty-state">אין רשומות לתקופה הזו.</div>
                     @endforelse
