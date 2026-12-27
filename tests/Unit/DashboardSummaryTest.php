@@ -202,6 +202,65 @@ class DashboardSummaryTest extends TestCase
         $this->assertSame(0.0, $result['amount']);
     }
 
+    // ----- attentionItems: a new lead not handled within 24 hours -----
+
+    private function leadItems(): array
+    {
+        return $this->dashboard->attentionItems($this->owner)->pluck('postpone')->filter(fn ($k) => str_starts_with((string) $k, 'lead:'))->values()->all();
+    }
+
+    public function test_a_new_lead_shows_as_a_task_from_24_hours_after_it_was_opened(): void
+    {
+        Carbon::setTestNow('2026-06-15 15:00:00');
+        $lead = $this->createLead($this->owner);
+
+        Carbon::setTestNow('2026-06-16 14:59:00');
+        $this->assertSame([], $this->leadItems());
+
+        Carbon::setTestNow('2026-06-16 15:00:00');
+        $this->assertSame(['lead:'.$lead->id], $this->leadItems());
+
+        $tasks = app(\App\Services\TaskPostponer::class);
+        $tasks->postpone($this->owner, 'lead:'.$lead->id, Carbon::parse('2026-06-20'));
+        Carbon::setTestNow('2026-06-19 23:00:00');
+        $this->assertSame([], $this->leadItems());
+        Carbon::setTestNow('2026-06-20 08:00:00');
+        $this->assertSame(['lead:'.$lead->id], $this->leadItems());
+
+        $tasks->handle($this->owner, 'lead:'.$lead->id);
+        Carbon::setTestNow('2026-08-01 08:00:00');
+        $this->assertSame([], $this->leadItems());
+    }
+
+    public function test_a_new_lead_postponed_before_its_24_hours_waits_for_that_date(): void
+    {
+        Carbon::setTestNow('2026-06-15 15:00:00');
+        $lead = $this->createLead($this->owner);
+        app(\App\Services\TaskPostponer::class)->postpone($this->owner, 'lead:'.$lead->id, Carbon::parse('2026-06-18'));
+
+        Carbon::setTestNow('2026-06-17 15:00:00');
+        $this->assertSame([], $this->leadItems());
+        Carbon::setTestNow('2026-06-18 08:00:00');
+        $this->assertCount(1, $this->leadItems());
+    }
+
+    public function test_a_lead_someone_handled_is_no_new_lead_task(): void
+    {
+        Carbon::setTestNow('2026-06-15 09:00:00');
+        $leads = collect(range(1, 5))->map(fn () => $this->createLead($this->owner));
+        $this->advanceLeadStatus($leads[0], 'בתהליך מכירה');
+        \App\Models\LeadInteraction::create(['lead_id' => $leads[1]->id, 'user_id' => $this->owner->id, 'interaction_type' => 'שיחה', 'occurred_at' => now(), 'summary' => 'x']);
+        FollowUp::create(['lead_id' => $leads[2]->id, 'user_id' => $this->owner->id, 'occurred_at' => now(), 'next_at' => '2026-07-01']);
+        $leads[3]->update(['converted_at' => now()]);
+        $reminder = Task::create(['user_id' => $this->owner->id, 'lead_id' => $leads[4]->id, 'task_type' => 'reminder', 'status' => 'open', 'title' => 'x', 'due_at' => '2026-07-01']);
+
+        Carbon::setTestNow('2026-06-17 09:00:00');
+        $this->assertSame([], $this->leadItems());
+
+        $reminder->markDone();
+        $this->assertSame(['lead:'.$leads[4]->id], $this->leadItems());
+    }
+
     // ----- attentionItems: completed items never appear -----
 
     public function test_a_completed_personal_task_never_appears(): void

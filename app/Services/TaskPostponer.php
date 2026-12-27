@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Deal;
 use App\Models\FollowUp;
+use App\Models\Lead;
 use App\Models\MaterialDelivery;
 use App\Models\Task;
 use App\Models\User;
@@ -16,7 +17,8 @@ use Illuminate\Support\Facades\DB;
  * Puts off any item on the task lists to another date (business owner's
  * request, 2026-12-27): it leaves the lists and comes back on that date, for
  * everyone who sees it. An item is named "task:5" (a Task), "followup:5",
- * "receipt:5" (a paid deal waiting for its receipt) or "materials:5" (a
+ * "lead:5" (a new lead not
+ * handled yet), "receipt:5" (a paid deal waiting for its receipt) or "materials:5" (a
  * delivery awaiting confirmation). handle() marks it "טופל": it never comes
  * back. Used by ⚡postpone-task.
  */
@@ -33,6 +35,7 @@ class TaskPostponer
             'task' => $this->task($user, Task::where('status', Task::STATUS_OPEN)->findOrFail((int) $id), $date),
             'followup' => $this->followUp($user, FollowUp::with('lead.school')->findOrFail((int) $id), $date),
             'receipt' => $this->item($user, 'payments', $item, $date, 'הפקת קבלה', ['deal_id' => Deal::findOrFail((int) $id)->id]),
+            'lead' => $this->item($user, 'leads', $item, $date, 'ליד חדש', ['lead_id' => Lead::findOrFail((int) $id)->id]),
             'materials' => $this->item($user, 'materials', $item, $date, 'אישור קבלת חומרים', ['customer_id' => MaterialDelivery::findOrFail((int) $id)->customer_id]),
             default => abort(404),
         };
@@ -62,11 +65,15 @@ class TaskPostponer
             case 'receipt':
                 $deal = Deal::findOrFail($id);
                 $this->authorize($user, 'payments');
-                DB::table('postponed_items')->upsert(
-                    [['item' => $item, 'snoozed_until' => today()->toDateString(), 'handled_at' => now(), 'created_at' => now(), 'updated_at' => now()]],
-                    ['item'], ['handled_at', 'updated_at'],
-                );
+                $this->hideItem($item);
                 $this->logHandled('הפקת קבלה', ['deal_id' => $deal->id]);
+                break;
+
+            case 'lead':
+                $lead = Lead::findOrFail($id);
+                $this->authorize($user, 'leads');
+                $this->hideItem($item);
+                $this->logHandled('ליד חדש', ['lead_id' => $lead->id]);
                 break;
 
             case 'materials':
@@ -81,7 +88,15 @@ class TaskPostponer
         }
     }
 
-    /** The ids of this kind of item ("receipt" / "materials") put off past today, or marked handled. */
+    private function hideItem(string $item): void
+    {
+        DB::table('postponed_items')->upsert(
+            [['item' => $item, 'snoozed_until' => today()->toDateString(), 'handled_at' => now(), 'created_at' => now(), 'updated_at' => now()]],
+            ['item'], ['handled_at', 'updated_at'],
+        );
+    }
+
+    /** The ids of this kind of item ("receipt" / "materials" / "lead") put off past today, or marked handled. */
     public static function hiddenIds(string $kind): Collection
     {
         return DB::table('postponed_items')

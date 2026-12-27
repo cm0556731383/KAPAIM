@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Deal;
+use App\Models\Document;
 use App\Models\ExternalOperation;
 use App\Models\FollowUp;
 use App\Models\Lead;
@@ -142,6 +143,7 @@ class DashboardSummary
     public function attentionItems(User $user): Collection
     {
         return collect()
+            ->merge($this->untouchedLeadItems($user))
             ->merge($this->upFollowItems($user))
             ->merge($this->personalTaskItems($user))
             ->merge($this->sendContractItems($user))
@@ -211,6 +213,43 @@ class DashboardSummary
     }
 
     // ----- attentionItems() sections -----
+
+    /**
+     * A new lead nobody handled within 24 hours of its opening (business
+     * owner's request, 2026-12-27). Handled = its status moved on, it was
+     * converted, an interaction or Follow Up was recorded, or a quote went
+     * out. While a dated reminder is open on it, that reminder is the task.
+     */
+    private function untouchedLeadItems(User $user): Collection
+    {
+        if (! $this->canSeeAnyLeads($user)) {
+            return collect();
+        }
+
+        return $this->scopeLeadsToUser(
+            Lead::whereNull('converted_at')
+                ->where('created_at', '<=', Carbon::now()->subHours(24))
+                ->whereHas('status', fn (Builder $q) => $q->where('name', Lead::NEW_STATUS_NAME))
+                ->whereDoesntHave('interactions')
+                ->whereDoesntHave('followUps')
+                ->whereDoesntHave('tasks', fn (Builder $q) => $q->where('task_type', 'reminder')->where('status', Task::STATUS_OPEN)->whereNotNull('due_at'))
+                ->whereNotIn('id', Document::whereNotNull('lead_id')->whereNotNull('sent_at')->select('lead_id'))
+                ->whereNotIn('id', TaskPostponer::hiddenIds('lead'))
+                ->with(['school', 'assignedUser'])
+                ->orderBy('created_at'),
+            $user,
+        )
+            ->get()
+            ->map(fn (Lead $lead) => [
+                'label' => ($lead->school?->name ?? $lead->email).' — ליד חדש שטרם טופל',
+                'subtitle' => 'ליד · '.($lead->assignedUser?->name ?? '—').' · נפתח ב-'.$lead->created_at->format('d/m/Y'),
+                'badge' => 'לטיפול',
+                'badgeClass' => 'badge-warning',
+                'url' => route('lead-detail', $lead),
+                'postpone' => 'lead:'.$lead->id,
+            ])
+            ->values();
+    }
 
     /** Follow Up due today or overdue (FOLLOW_UP.next_at) — leads-permission scoped. */
     private function upFollowItems(User $user): Collection
